@@ -157,6 +157,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     mutationLock.current = true;
     setBusy(true);
     try {
+      if (!navigator.onLine)
+        throw new Error("目前沒有網路，無法儲存變更。請連線後再試。");
       await work();
       notify(message);
       await refresh();

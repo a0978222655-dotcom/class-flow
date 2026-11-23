@@ -327,3 +327,27 @@ test("手機 390px 全頁面無水平溢出，抽屜與表單可操作", async (
   await page.screenshot({ path: ".qa/lesson-mobile.png", fullPage: true });
   await page.getByRole("button", { name: "關閉", exact: true }).click();
 });
+
+test("離線時阻擋收款送出，恢復連線不會自動補送", async ({ page, context }) => {
+  const calls = await mock(page);
+  await page.goto("/payments/");
+  await page.getByRole("button", { name: "登記收款", exact: true }).click();
+  await page
+    .getByRole("combobox", { name: "付款人 *", exact: true })
+    .selectOption(payer);
+  await page.getByLabel("實際收到金額").fill("1000");
+  await page.getByRole("button", { name: "依課程順序自動分配" }).click();
+  await page.getByRole("checkbox").check();
+  await context.setOffline(true);
+  await page.getByRole("button", { name: "確認登記收款" }).click();
+  await expect(
+    page
+      .getByRole("status")
+      .filter({ hasText: "目前沒有網路，無法儲存變更。請連線後再試。" }),
+  ).toBeVisible();
+  expect(calls.filter((c) => c.name === "record_payment")).toHaveLength(0);
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await context.setOffline(false);
+  await expect(page.locator(".connection-banner")).not.toBeVisible();
+  expect(calls.filter((c) => c.name === "record_payment")).toHaveLength(0);
+});

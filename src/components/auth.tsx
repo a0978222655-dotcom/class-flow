@@ -17,6 +17,7 @@ import {
 import { configured, supabase, errorText } from "@/lib/supabase";
 import { useApp } from "./provider";
 import { Button, Field } from "./ui";
+import { InstallAppButton } from "./pwa";
 const schema = z.object({
   email: z.email("請輸入有效 Email"),
   password: z.string(),
@@ -328,6 +329,9 @@ export function Auth() {
                 返回登入
               </button>
             )}
+          </div>
+          <div className="auth-install">
+            <InstallAppButton fullWidth />
           </div>
           <div className="privacy-line">
             <ShieldCheck size={16} />

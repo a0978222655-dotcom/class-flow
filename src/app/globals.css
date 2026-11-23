@@ -2346,3 +2346,121 @@ td small {
     scroll-behavior: auto !important;
   }
 }
+.auth-install {
+  margin-top: 20px;
+}
+.install-card {
+  margin-top: 24px;
+  display: flex;
+  gap: 18px;
+  align-items: center;
+  padding: 24px;
+}
+.install-card-icon,
+.install-hero-icon {
+  flex-shrink: 0;
+  width: 54px;
+  height: 54px;
+  border-radius: 14px;
+  background: #edf3ff;
+  color: var(--blue);
+  display: grid;
+  place-items: center;
+}
+.install-card > div:nth-child(2) {
+  flex: 1;
+}
+.install-card h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+}
+.install-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.install-guide {
+  display: grid;
+  gap: 18px;
+}
+.install-guide h3 {
+  margin: 0;
+  font-size: 18px;
+}
+.install-guide p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 15px;
+}
+.install-guide ol {
+  margin: 0;
+  padding-left: 24px;
+  list-style: decimal;
+  display: grid;
+  gap: 12px;
+  font-size: 15px;
+  color: #58708e;
+  line-height: 1.8;
+}
+.install-guide li svg {
+  display: inline;
+  vertical-align: text-bottom;
+  color: var(--blue);
+}
+.connection-banner {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  z-index: 65;
+  width: min(390px, calc(100vw - 28px));
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 17px;
+  border-radius: 10px;
+  background: #fff7e8;
+  border: 1px solid #eddbb9;
+  color: #977444;
+  font-size: 14px;
+  box-shadow: 0 7px 25px #31436212;
+}
+@media (max-width: 760px) {
+  .topbar {
+    height: calc(62px + env(safe-area-inset-top));
+    padding-top: env(safe-area-inset-top);
+  }
+  .sidebar {
+    padding-top: calc(30px + env(safe-area-inset-top));
+  }
+  .mobile-close {
+    top: calc(28px + env(safe-area-inset-top));
+  }
+  .auth-form-side {
+    padding-top: max(30px, calc(env(safe-area-inset-top) + 16px));
+    padding-bottom: max(25px, env(safe-area-inset-bottom));
+  }
+  .auth-install .btn,
+  .install-card .btn {
+    min-height: 44px;
+  }
+  .install-card {
+    flex-wrap: wrap;
+    padding: 20px;
+    gap: 14px;
+  }
+  .install-card > div:nth-child(2) {
+    flex-basis: calc(100% - 75px);
+  }
+  .install-card > .btn {
+    width: 100%;
+  }
+  .connection-banner {
+    bottom: calc(145px + env(safe-area-inset-bottom));
+    right: 14px;
+  }
+  input:not([type="checkbox"]):not([type="color"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+}

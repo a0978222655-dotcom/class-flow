@@ -170,4 +170,24 @@ npm.cmd run build
 
 ## 第一版以外
 
-預付堂數方案、交通時間與成本最佳化、可安裝且可離線的 PWA、SaaS 訂閱、多教練團隊、信用卡付款、銀行自動對帳及 LINE 自動發送尚未實作，符合本版需求的排除範圍。
+預付堂數方案、交通時間與成本最佳化、離線業務資料寫入、SaaS 訂閱、多教練團隊、信用卡付款、銀行自動對帳及 LINE 自動發送尚未實作，符合本版需求的排除範圍。
+
+## 手機 App（PWA）
+
+正式網址為 <https://classflow-coach.a0978222655.chatgpt.site>。依使用者要求已改為公開入口，開啟網站無須 GPT 帳號；業務資料仍須使用 ClassFlow 的 Email 與密碼登入，由 Supabase RLS 保護。
+
+- iPhone／iPad：以 Safari 開啟網址，選「分享 → 加入主畫面」。若出現「以網頁 App 開啟」選項，請啟用後加入。
+- Android：以 Chrome 開啟網址，選「安裝應用程式」或「加入主畫面」；支援的瀏覽器也可直接點網站上的「安裝 ClassFlow」。
+- 桌面版：Chrome／Edge 可使用網址列的安裝圖示。登入頁與個人設定均提供安裝入口，已進入獨立視窗時會收起安裝按鈕。
+
+包含 `manifest.webmanifest`、192／512 PNG、maskable 圖示、Apple 180 PNG、獨立視窗、螢幕安全區與離線連線頁。圖示沿用既有 `public/icon.svg`，可執行 `npm.cmd run icons:generate` 重新產生。
+
+Service Worker **只快取公開圖示與不含使用者資料的離線頁**。頁面文件、Supabase API、收款、學生資料、付款證明與私人 QR 不進入離線快取。網路中斷時不會排隊送出寫入，需恢復連線後重試；這不是可離線編輯業務資料的 App。
+
+```powershell
+npm.cmd run build
+npm.cmd run test:cloud:browser
+npm.cmd run test:public:browser
+```
+
+前者在本機正式產物檢查 manifest、圖示、安裝指引、安裝事件與離線策略；後者用全新瀏覽器環境驗證公開網址無 GPT 登入限制，以及正式主機的 PWA／離線行為。桌面瀏覽器模擬不等於實體 iPhone／Android 的系統安裝已驗收，手機加入主畫面仍需實機確認。此版本不需要 App Store／Google Play 上架。

@@ -7,12 +7,16 @@
 - [x] Phase 3 程式：應收、分配收款、預收款再分配、退款、作廢、銀行 QR、帳單 PNG
 - [x] Phase 4 程式：財務口徑、支出、圖表、CSV、Dashboard
 - [x] Phase 5 本機驗證：20 項單元／PostgreSQL 測試
-- [x] Phase 5 介面驗證：4 項 Edge 瀏覽器測試，包含 390px 手機及桌面
+- [x] Phase 5 介面驗證：5 項 Edge 瀏覽器測試，包含 390px 手機、桌面及離線阻擋收款
 - [x] TypeScript、Lint、正式 Build（詳細最終結果見交付訊息）
 - [x] 使用者在 Supabase 執行 Migration 並回報成功；18 個真實資料表與工作空間 RPC 已確認存在
 - [x] 真實 Supabase 連線、Email 註冊及確認信啟用、18 表與 RPC 匿名存取拒絕，共 20 項唯讀檢查
 - [x] 正式產物桌面／手機連接真實 Auth 的 2 項瀏覽器測試（不建立帳號、不發送郵件）
 - [x] 使用者已確認並儲存正式 Site URL 與驗證／重設密碼 Redirect URLs
+- [x] 依使用者要求，網站改為公開入口，開啟不要求 GPT 帳號；ClassFlow Email 登入與業務資料 RLS 保留
+- [x] 手機 PWA：manifest、App 圖示、獨立視窗、安裝指引、螢幕安全區、離線提示與禁止離線寫入
+- [x] 本機正式產物 6 項驗收：真實 Auth 連線、PWA manifest／圖示、iPhone 指引、安裝事件及離線快取策略
+- [ ] 實體 iPhone／Android 加入主畫面確認
 - [ ] 已登入 A／B 帳號的真實 RLS／Storage 隔離驗收
 - [ ] 真實註冊、驗證信、忘記密碼、重設密碼及兩台實體裝置同步
 - [ ] 真實付款證明／銀行 QR 上傳及跨帳號 signed URL 驗證
@@ -42,8 +46,10 @@
 
 `cloud:preflight` 與 `test:cloud:browser` 使用 `.env.local` 連接真實 Supabase，分別檢查唯讀匿名權限及正式產物登入畫面；它們不等同已登入帳號的業務資料驗收。公開連線設定已寫入忽略的 `.env.local` 及 Sites 環境設定，原始碼與 Git 不包含其值。
 
+正式公開網址的全新訪客、安裝指引及離線行為使用 `npm.cmd run test:public:browser` 驗收；最近部署與驗收結果記錄於工作區 `.qa/classflow/delivery.json`。這項檢查在發布版本後執行，不以本機通過冒充公開網址通過。
+
 ## 目前設計邊界
 
 - 每堂課一個主要付款人；團體學生可多人，個別出席與是否計費獨立管理。尚未製作同一堂團體課拆成多位付款人各自應收的功能。
 - 個人版本以一份完整工作空間快照維持財務一致性；大量帳目或未來商業化時，可再改用依期間的伺服端報表及分頁查詢。
-- 未開放離線業務資料寫入、預付堂數扣點、SaaS 訂閱、銀行對帳、LINE 發送及 PWA 離線快取。
+- PWA 只快取公開圖示與空白連線提示頁；未開放離線業務資料寫入、預付堂數扣點、SaaS 訂閱、銀行對帳與 LINE 發送。

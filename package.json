@@ -12,6 +12,8 @@
     "test:browser": "playwright test",
     "cloud:preflight": "node --env-file=.env.local scripts/cloud-preflight.mjs",
     "test:cloud:browser": "node --env-file=.env.local node_modules/@playwright/test/cli.js test --config=playwright.cloud.config.ts",
+    "icons:generate": "node scripts/generate-pwa-icons.mjs",
+    "test:public:browser": "playwright test --config=playwright.public.config.ts",
     "format": "prettier --write src tests *.ts *.mjs *.json",
     "check": "npm run test && npm run typecheck && npm run lint && npm run build"
   },

@@ -14,6 +14,7 @@ import { cents, decimal } from "@/lib/money";
 import { uploadImage, signedImage } from "@/lib/storage";
 import { useApp, rpc } from "./provider";
 import { Modal, Field, Button, PageTitle, Badge, Empty } from "./ui";
+import { InstallAppCard } from "./pwa";
 function PrivateQr({ path }: { path: string }) {
   const { notify } = useApp(),
     [url, setUrl] = useState("");
@@ -323,6 +324,7 @@ export function SettingsPage() {
           </div>
         </section>
       </div>
+      <InstallAppCard />
       {bank && (
         <BankEditor
           method={bank === "new" ? undefined : bank}
