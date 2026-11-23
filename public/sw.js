@@ -1,6 +1,6 @@
 /* Only public icons and an empty offline screen are cached. Business data,
    Supabase APIs, auth responses, documents and private files stay on network. */
-const CACHE = "classflow-static-v1";
+const CACHE = "classflow-static-v2";
 const ASSETS = [
   "/offline.html",
   "/icons/icon-192.png",
@@ -17,13 +17,35 @@ self.addEventListener("install", (event) => {
           const response = await fetch(
             new Request(asset, { cache: "reload", credentials: "same-origin" }),
           );
+          const finalURL = new URL(response.url);
+          // Static hosts may canonicalize /offline.html to /offline. Only these
+          // known same-origin aliases are trusted; auth/other redirects fail.
+          const allowedPaths =
+            asset === "/offline.html"
+              ? ["/offline.html", "/offline", "/offline/"]
+              : [asset];
           if (
             !response.ok ||
-            response.redirected ||
-            new URL(response.url).origin !== self.location.origin
+            finalURL.origin !== self.location.origin ||
+            !allowedPaths.includes(finalURL.pathname) ||
+            finalURL.search
           )
             throw new Error("Public PWA asset unavailable");
-          await cache.put(asset, response);
+          // A fresh response removes the redirect URL list, which navigation
+          // requests cannot use as an offline fallback on some browsers.
+          await cache.put(
+            asset,
+            new Response(await response.arrayBuffer(), {
+              status: 200,
+              headers: {
+                "Content-Type":
+                  response.headers.get("Content-Type") ??
+                  (asset.endsWith(".png")
+                    ? "image/png"
+                    : "text/html; charset=utf-8"),
+              },
+            }),
+          );
         }),
       );
       await self.skipWaiting();

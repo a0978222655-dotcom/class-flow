@@ -16,12 +16,24 @@ const types = {
 createServer(async (req, res) => {
   try {
     const url = new URL(req.url, "http://127.0.0.1");
+    // Match the production host's clean-URL behavior for the offline screen.
+    if (url.pathname === "/offline.html") {
+      res.writeHead(308, { Location: "/offline" }).end();
+      return;
+    }
     let file = path.resolve(root, "." + decodeURIComponent(url.pathname));
     if (!file.startsWith(root + path.sep) && file !== root) {
       res.writeHead(403).end();
       return;
     }
-    if ((await stat(file)).isDirectory()) file = path.join(file, "index.html");
+    const info = await stat(file).catch(async (error) => {
+      if (!path.extname(file)) {
+        file += ".html";
+        return stat(file);
+      }
+      throw error;
+    });
+    if (info.isDirectory()) file = path.join(file, "index.html");
     const body = await readFile(file);
     res
       .writeHead(200, {

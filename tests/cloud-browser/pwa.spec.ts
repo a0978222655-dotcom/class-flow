@@ -44,6 +44,8 @@ test("離線顯示連線頁，快取只包含公開圖示與離線頁", async ({
   page,
   context,
 }) => {
+  const canonical = await page.request.get("/offline.html");
+  expect(new URL(canonical.url()).pathname).toBe("/offline");
   await page.goto("/");
   await page.evaluate(async () => {
     await navigator.serviceWorker.ready;
