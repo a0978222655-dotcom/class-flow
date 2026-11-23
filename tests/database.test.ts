@@ -1,0 +1,648 @@
+import { before, beforeEach, after, test } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { PGlite } from "@electric-sql/pglite";
+const db = new PGlite();
+const A = randomUUID(),
+  B = randomUUID(),
+  payer = randomUUID();
+async function actor(id: string) {
+  await db.exec(
+    `reset role; select set_config('request.jwt.claim.sub','${id}',false); set role authenticated;`,
+  );
+}
+async function call(name: string, args: unknown[]) {
+  const placeholders = args.map((_, i) => "$" + (i + 1)).join(",");
+  return db.query<{ result: unknown }>(
+    `select public.${name}(${placeholders}) as result`,
+    args,
+  );
+}
+const base = (payerId = payer) => ({
+  name: "測試課程",
+  category: "測試",
+  kind: "group",
+  venue_id: null,
+  payer_id: payerId,
+  organization_id: null,
+  temporary_client: "測試團體",
+  starts_at: "2026-01-05T06:00:00Z",
+  ends_at: "2026-01-05T08:00:00Z",
+  status: "completed",
+  billing: "organization",
+  unit_price: 80000,
+  headcount: 15,
+  use_attendance: false,
+  collection: "self",
+  rent: 0,
+  commission_bps: 0,
+  other_cost: 0,
+  cancellation_fee: 0,
+  waived: false,
+  notes: "",
+});
+before(async () => {
+  await db.exec(
+    `create role anon; create role authenticated; create schema auth; create table auth.users(id uuid primary key); create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$; create schema storage; create table storage.buckets(id text primary key,name text,public boolean,file_size_limit bigint,allowed_mime_types text[]); create table storage.objects(id uuid primary key default gen_random_uuid(),bucket_id text,name text); alter table storage.objects enable row level security; create function storage.foldername(text) returns text[] language sql immutable as $$ select string_to_array($1,'/') $$; grant usage on schema public,auth,storage to authenticated,anon; grant select,insert on storage.objects to authenticated;`,
+  );
+  await db.exec(
+    await readFile(
+      new URL(
+        "../supabase/migrations/202611230001_classflow.sql",
+        import.meta.url,
+      ),
+      "utf8",
+    ),
+  );
+  await db.query("insert into auth.users values($1),($2)", [A, B]);
+  await actor(A);
+  await db.query("insert into public.profiles(id,name) values($1,'測試教練')", [
+    A,
+  ]);
+  await db.query(
+    "insert into public.payers(id,name,kind) values($1,'測試單位','organization')",
+    [payer],
+  );
+});
+after(async () => {
+  await db.close();
+});
+test("PostgreSQL：單一快照遵守 RLS，完整返回所有表而非 1000 筆截斷", async () => {
+  await db.query(
+    "insert into students(name,user_id) select '資料量測試-'||n,$1 from generate_series(1,1001) n",
+    [A],
+  );
+  const snapshot = await call("get_workspace", []);
+  const result = snapshot.rows[0].result as {
+    profile: { id: string };
+    data: { payers: { id: string }[]; students: unknown[] };
+  };
+  assert.equal(result.profile.id, A);
+  assert.equal(result.data.payers[0].id, payer);
+  assert.equal(result.data.students.length, 1001);
+  await actor(B);
+  const other = await call("get_workspace", []);
+  const isolated = other.rows[0].result as {
+    profile: null;
+    data: { payers: unknown[] };
+  };
+  assert.equal(isolated.profile, null);
+  assert.equal(isolated.data.payers.length, 0);
+});
+beforeEach(async () => {
+  await actor(A);
+});
+test("PostgreSQL：月結四堂 6400、部分收款 3000、尚未收 3400", async () => {
+  const ids: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    const id = randomUUID();
+    ids.push(id);
+    const p = base();
+    p.starts_at = `2026-01-${String(5 + 7 * i).padStart(2, "0")}T06:00:00Z`;
+    p.ends_at = `2026-01-${String(5 + 7 * i).padStart(2, "0")}T08:00:00Z`;
+    await call("save_lesson", [id, p, [], null, false]);
+  }
+  const rs = await db.query<{ id: string; amount: number }>(
+    "select id,amount::float8 from receivables where lesson_id=any($1)",
+    [ids],
+  );
+  assert.equal(
+    rs.rows.reduce((a, r) => a + r.amount, 0),
+    640000,
+  );
+  const payment = randomUUID();
+  await call("record_payment", [
+    payment,
+    payer,
+    300000,
+    "2026-01-30",
+    "transfer",
+    "",
+    null,
+    [
+      { receivable_id: rs.rows[0].id, amount: 160000 },
+      { receivable_id: rs.rows[1].id, amount: 140000 },
+    ],
+  ]);
+  const out = await db
+    .query<{ remaining: number }>(
+      "select sum(amount-private.paid(id))::float8 remaining from receivables where lesson_id=any($1)",
+      [ids],
+    )
+    .catch(async () => {
+      await db.exec("reset role");
+      return db.query<{ remaining: number }>(
+        "select sum(amount-private.paid(id))::float8 remaining from receivables where lesson_id=any($1)",
+        [ids],
+      );
+    });
+  assert.equal(out.rows[0].remaining, 340000);
+  await actor(A);
+});
+test("PostgreSQL：RLS 與跨帳號外鍵、RPC 禁止越權", async () => {
+  const {
+    rows: [l],
+  } = await db.query<{ id: string }>("select id from lessons limit 1");
+  await actor(B);
+  assert.equal((await db.query("select * from lessons")).rows.length, 0);
+  assert.equal(
+    (
+      await db.query("update payers set name=$1 where id=$2 returning id", [
+        "他人",
+        payer,
+      ])
+    ).rows.length,
+    0,
+  );
+  await assert.rejects(
+    db.query("insert into students(name,user_id) values('越權',$1)", [A]),
+    /row-level security/,
+  );
+  await assert.rejects(
+    call("save_lesson", [l.id, base(), [], 1, true]),
+    /無存取權/,
+  );
+  await assert.rejects(
+    call("save_lesson", [randomUUID(), base(), [], null, true]),
+    /foreign key/,
+  );
+  await assert.rejects(
+    db.query("delete from payers where id=$1", [payer]),
+    /permission denied/,
+  );
+  await actor(A);
+});
+test("PostgreSQL：代收抽成、固定成本精確且不重複", async () => {
+  const id = randomUUID();
+  await call("save_lesson", [
+    id,
+    {
+      ...base(),
+      billing: "session",
+      unit_price: 200000,
+      commission_bps: 2000,
+      rent: 30000,
+      collection: "agency",
+    },
+    [],
+    null,
+    true,
+  ]);
+  const {
+    rows: [l],
+  } = await db.query<{ teacher_due: number; cash_cost: number }>(
+    "select teacher_due::float8,cash_cost::float8 from lessons where id=$1",
+    [id],
+  );
+  assert.equal(l.teacher_due, 160000);
+  assert.equal(l.cash_cost, 30000);
+  await assert.rejects(
+    call("save_expense", [
+      randomUUID(),
+      {
+        name: "重複場租",
+        amount: 30000,
+        incurred_on: "2026-01-05",
+        category: "場地租金",
+        lesson_id: id,
+      },
+    ]),
+    /重複扣除/,
+  );
+});
+test("PostgreSQL：交易失敗全部回滾、重試付款不重複", async () => {
+  const {
+    rows: [r],
+  } = await db.query<{ id: string }>(
+    "select id from receivables where amount>0 limit 1",
+  );
+  const id = randomUUID();
+  await assert.rejects(
+    call("record_payment", [
+      id,
+      payer,
+      999999999,
+      "2026-01-30",
+      "cash",
+      "",
+      null,
+      [{ receivable_id: r.id, amount: 999999999 }],
+    ]),
+  );
+  assert.equal(
+    (await db.query("select * from payments where id=$1", [id])).rows.length,
+    0,
+  );
+  const valid = randomUUID();
+  const args = [valid, payer, 10000, "2026-01-30", "cash", "", null, []];
+  await call("record_payment", args);
+  await call("record_payment", args);
+  assert.equal(
+    (await db.query("select * from payments where id=$1", [valid])).rows.length,
+    1,
+  );
+  await call("refund_payment", [
+    randomUUID(),
+    valid,
+    null,
+    5000,
+    "2026-02-01",
+    "退還預付款",
+  ]);
+  await assert.rejects(
+    call("refund_payment", [
+      randomUUID(),
+      valid,
+      null,
+      6000,
+      "2026-02-01",
+      "超額退款",
+    ]),
+    /可退餘額/,
+  );
+});
+test("PostgreSQL：重複排課冪等、衝突保護與版本衝突", async () => {
+  const request = randomUUID(),
+    data = {
+      ...base(),
+      starts_at: "2027-02-01T11:00:00Z",
+      ends_at: "2027-02-01T12:00:00Z",
+      status: "scheduled",
+    };
+  await call("save_series", [request, data, [], [1], "2027-02-28", false]);
+  await call("save_series", [request, data, [], [1], "2027-02-28", false]);
+  const { rows } = await db.query<{ id: string }>(
+    "select id from lessons where recurrence_id=$1",
+    [request],
+  );
+  assert.equal(rows.length, 4);
+  await assert.rejects(
+    call("save_lesson", [randomUUID(), data, [], null, false]),
+    /TIME_CONFLICT/,
+  );
+  await assert.rejects(
+    call("save_lesson", [rows[0].id, data, [], 999, true]),
+    /已更新/,
+  );
+});
+test("PostgreSQL：帳單快照鎖定價格、作廢保留歷史", async () => {
+  const lesson = randomUUID();
+  const p = { ...base(), billing: "session", unit_price: 100000 };
+  await call("save_lesson", [lesson, p, [], null, true]);
+  const {
+    rows: [r],
+  } = await db.query<{ id: string }>(
+    "select id from receivables where lesson_id=$1",
+    [lesson],
+  );
+  const id = randomUUID();
+  await call("create_invoice", [
+    id,
+    payer,
+    "測試帳單",
+    "2026-02-10",
+    [r.id],
+    null,
+    "",
+  ]);
+  await assert.rejects(
+    call("save_lesson", [lesson, { ...p, unit_price: 200000 }, [], 1, true]),
+    /有效帳單/,
+  );
+  await call("void_record", ["invoices", id, "重開"]);
+  await call("save_lesson", [
+    lesson,
+    { ...p, unit_price: 200000 },
+    [],
+    1,
+    true,
+  ]);
+  assert.equal(
+    (
+      await db.query<{ amount: number }>(
+        "select amount::float8 from invoice_items where invoice_id=$1",
+        [id],
+      )
+    ).rows[0].amount,
+    100000,
+  );
+});
+test("PostgreSQL：Storage 只能讀取本人圖片，禁止匿名", async () => {
+  await db.query(
+    "insert into storage.objects(bucket_id,name) values('classflow-private',$1)",
+    [A + "/qr/test.png"],
+  );
+  await actor(B);
+  assert.equal(
+    (await db.query("select * from storage.objects")).rows.length,
+    0,
+  );
+  await assert.rejects(
+    db.query(
+      "insert into storage.objects(bucket_id,name) values('classflow-private',$1)",
+      [A + "/qr/stolen.png"],
+    ),
+    /row-level security/,
+  );
+  await db.exec("reset role; set role anon");
+  await assert.rejects(db.query("select * from lessons"), /permission denied/);
+  await actor(A);
+});
+
+test("PostgreSQL：團體 8 人／實到 6 人，移除名單保留歷史且不再計費", async () => {
+  const people: {
+    student_id: string;
+    attendance: string;
+    billable: boolean;
+  }[] = [];
+  for (let i = 0; i < 8; i++) {
+    const id = randomUUID();
+    await db.query("insert into students(id,name) values($1,$2)", [
+      id,
+      `團體測試-${i}`,
+    ]);
+    people.push({
+      student_id: id,
+      attendance: i < 6 ? "present" : "absent",
+      billable: true,
+    });
+  }
+  const id = randomUUID(),
+    payload = {
+      ...base(),
+      billing: "person",
+      unit_price: 30000,
+      headcount: 8,
+      use_attendance: true,
+    };
+  await call("save_lesson", [id, payload, people, null, true]);
+  assert.equal(
+    (
+      await db.query<{ amount: number }>(
+        "select amount::float8 from receivables where lesson_id=$1",
+        [id],
+      )
+    ).rows[0].amount,
+    180000,
+  );
+  await call("save_lesson", [id, payload, people.slice(1), 1, true]);
+  assert.equal(
+    (
+      await db.query<{ amount: number }>(
+        "select amount::float8 from receivables where lesson_id=$1",
+        [id],
+      )
+    ).rows[0].amount,
+    150000,
+  );
+  assert.equal(
+    (
+      await db.query(
+        "select * from lesson_attendees where lesson_id=$1 and archived",
+        [id],
+      )
+    ).rows.length,
+    1,
+  );
+  await db.query("update students set default_rate=900000 where id=$1", [
+    people[1].student_id,
+  ]);
+  assert.equal(
+    (
+      await db.query<{ amount: number }>(
+        "select amount::float8 from receivables where lesson_id=$1",
+        [id],
+      )
+    ).rows[0].amount,
+    150000,
+  );
+});
+test("PostgreSQL：未來系列改期與取消為原子操作，保留較早單堂課程", async () => {
+  const request = randomUUID(),
+    payload = {
+      ...base(),
+      starts_at: "2027-06-02T11:00:00Z",
+      ends_at: "2027-06-02T12:00:00Z",
+      status: "scheduled",
+    };
+  await call("save_series", [request, payload, [], [3], "2027-06-30", false]);
+  const { rows } = await db.query<{ id: string }>(
+    "select id from lessons where recurrence_id=$1 order by starts_at",
+    [request],
+  );
+  assert.equal(rows.length, 5);
+  await call("update_future_lessons", [
+    rows[1].id,
+    {
+      ...payload,
+      starts_at: "2027-06-09T12:00:00Z",
+      ends_at: "2027-06-09T13:00:00Z",
+    },
+    [],
+    1,
+    false,
+  ]);
+  assert.equal(
+    (
+      await db.query<{ starts_at: Date }>(
+        "select starts_at from lessons where id=$1",
+        [rows[1].id],
+      )
+    ).rows[0].starts_at.toISOString(),
+    "2027-06-09T12:00:00.000Z",
+  );
+  await call("update_future_lessons", [
+    rows[1].id,
+    {
+      ...payload,
+      starts_at: "2027-06-09T12:00:00Z",
+      ends_at: "2027-06-09T13:00:00Z",
+      status: "cancelled",
+    },
+    [],
+    2,
+    true,
+  ]);
+  assert.equal(
+    (
+      await db.query(
+        "select * from lessons where recurrence_id=$1 and status=$2",
+        [request, "cancelled"],
+      )
+    ).rows.length,
+    4,
+  );
+  assert.equal(
+    (
+      await db.query(
+        "select * from lessons where recurrence_id=$1 and status=$2",
+        [request, "scheduled"],
+      )
+    ).rows.length,
+    1,
+  );
+});
+test("PostgreSQL：取消費、已收退款與付款人修改保護", async () => {
+  const id = randomUUID(),
+    payload = {
+      ...base(),
+      billing: "session",
+      unit_price: 100000,
+      rent: 10000,
+    };
+  await call("save_lesson", [id, payload, [], null, true]);
+  const {
+    rows: [r],
+  } = await db.query<{ id: string }>(
+    "select id from receivables where lesson_id=$1",
+    [id],
+  );
+  const p = randomUUID();
+  await call("record_payment", [
+    p,
+    payer,
+    60000,
+    "2026-02-01",
+    "cash",
+    "",
+    null,
+    [{ receivable_id: r.id, amount: 60000 }],
+  ]);
+  const other = randomUUID();
+  await db.query(
+    "insert into payers(id,name,kind) values($1,'另一付款人','person')",
+    [other],
+  );
+  await assert.rejects(
+    call("save_lesson", [id, { ...payload, payer_id: other }, [], 1, true]),
+    /付款分配/,
+  );
+  await assert.rejects(
+    call("save_lesson", [
+      id,
+      { ...payload, status: "cancelled", cancellation_fee: 20000 },
+      [],
+      1,
+      true,
+    ]),
+    /小於已收款/,
+  );
+  const {
+    rows: [a],
+  } = await db.query<{ id: string }>(
+    "select id from payment_allocations where payment_id=$1",
+    [p],
+  );
+  await call("refund_payment", [
+    randomUUID(),
+    p,
+    a.id,
+    40000,
+    "2026-02-02",
+    "取消課程退差額",
+  ]);
+  await call("save_lesson", [
+    id,
+    { ...payload, status: "cancelled", cancellation_fee: 20000 },
+    [],
+    1,
+    true,
+  ]);
+  const {
+    rows: [result],
+  } = await db.query<{ amount: number; recognized_on: Date }>(
+    "select amount::float8,recognized_on from receivables where lesson_id=$1",
+    [id],
+  );
+  assert.equal(result.amount, 20000);
+  assert.ok(result.recognized_on);
+  assert.equal(
+    (
+      await db.query(
+        "select * from expenses where lesson_id=$1 and voided_at is null",
+        [id],
+      )
+    ).rows.length,
+    0,
+  );
+});
+test("PostgreSQL：可分配預收款不新增付款，超額分配回滾", async () => {
+  const id = randomUUID(),
+    p = randomUUID();
+  await call("save_lesson", [
+    id,
+    { ...base(), billing: "session", unit_price: 20000 },
+    [],
+    null,
+    true,
+  ]);
+  const {
+    rows: [r],
+  } = await db.query<{ id: string }>(
+    "select id from receivables where lesson_id=$1",
+    [id],
+  );
+  await call("record_payment", [
+    p,
+    payer,
+    30000,
+    "2026-02-01",
+    "transfer",
+    "",
+    null,
+    [],
+  ]);
+  await call("allocate_credit", [p, [{ receivable_id: r.id, amount: 15000 }]]);
+  await assert.rejects(
+    call("allocate_credit", [p, [{ receivable_id: r.id, amount: 6000 }]]),
+    /未收金額/,
+  );
+  await call("allocate_credit", [p, [{ receivable_id: r.id, amount: 5000 }]]);
+  assert.equal(
+    (await db.query("select * from payments where id=$1", [p])).rows.length,
+    1,
+  );
+  assert.equal(
+    (
+      await db.query<{ total: number }>(
+        "select sum(amount)::float8 total from payment_allocations where payment_id=$1",
+        [p],
+      )
+    ).rows[0].total,
+    20000,
+  );
+});
+test("PostgreSQL：學生與付款人關聯一起儲存，越權關聯全部回滾", async () => {
+  const id = randomUUID(),
+    payload = { name: "關聯測試", default_rate: 100000, archived: false };
+  await call("save_student", [id, payload, [payer]]);
+  assert.equal(
+    (await db.query("select * from student_payers where student_id=$1", [id]))
+      .rows.length,
+    1,
+  );
+  await call("save_student", [id, payload, []]);
+  assert.equal(
+    (await db.query("select * from student_payers where student_id=$1", [id]))
+      .rows.length,
+    0,
+  );
+  await actor(B);
+  const other = randomUUID();
+  await db.query(
+    "insert into payers(id,name,kind) values($1,'他帳付款人','person')",
+    [other],
+  );
+  await actor(A);
+  const denied = randomUUID();
+  await assert.rejects(
+    call("save_student", [denied, payload, [other]]),
+    /foreign key/,
+  );
+  assert.equal(
+    (await db.query("select * from students where id=$1", [denied])).rows
+      .length,
+    0,
+  );
+});

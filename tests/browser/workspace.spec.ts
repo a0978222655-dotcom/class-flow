@@ -1,0 +1,329 @@
+import { test, expect, type Page } from "@playwright/test";
+import { emptyData } from "../../src/lib/types";
+import { today } from "../../src/lib/dates";
+// Isolated browser fixtures. They are never imported by the application or published build.
+const uid = "11111111-1111-4111-8111-111111111111",
+  payer = "22222222-2222-4222-8222-222222222222",
+  venue = "33333333-3333-4333-8333-333333333333",
+  lesson = "44444444-4444-4444-8444-444444444444",
+  receivable = "55555555-5555-4555-8555-555555555555";
+const day = today();
+const user = {
+  id: uid,
+  email: "test@example.invalid",
+  aud: "authenticated",
+  role: "authenticated",
+  app_metadata: {},
+  user_metadata: {},
+  created_at: "2026-01-01T00:00:00Z",
+};
+function fixtures() {
+  return {
+    ...structuredClone(emptyData),
+    profiles: [{ id: uid, name: "測試教練", phone: "", default_rate: 80000 }],
+    payers: [
+      {
+        id: payer,
+        user_id: uid,
+        name: "測試付款單位",
+        kind: "organization",
+        archived: false,
+        contact: "",
+        notes: "",
+      },
+    ],
+    venues: [
+      {
+        id: venue,
+        user_id: uid,
+        name: "測試體育中心",
+        kind: "center",
+        color: "#46a78e",
+        city: "台中市",
+        address: "測試地址",
+        archived: false,
+        default_rate: 80000,
+        default_session_rate: 100000,
+        default_minutes: 120,
+        billing: "organization",
+        payer_id: payer,
+        organization_id: null,
+        rent: 0,
+        commission_bps: 0,
+        collection: "self",
+      },
+    ],
+    lessons: [
+      {
+        id: lesson,
+        user_id: uid,
+        name: "測試肌力課",
+        kind: "organization",
+        category: "肌力",
+        venue_id: venue,
+        payer_id: payer,
+        organization_id: null,
+        temporary_client: "測試團體",
+        starts_at: day + "T06:00:00+08:00",
+        ends_at: day + "T08:00:00+08:00",
+        status: "completed",
+        completed_at: day + "T08:00:00+08:00",
+        billing: "organization",
+        unit_price: 80000,
+        headcount: 15,
+        use_attendance: false,
+        collection: "self",
+        rent: 0,
+        commission_bps: 0,
+        other_cost: 0,
+        gross: 160000,
+        teacher_due: 160000,
+        commission: 0,
+        cash_cost: 0,
+        cancellation_fee: 0,
+        waived: false,
+        notes: "",
+        recurrence_id: null,
+        version: 1,
+      },
+    ],
+    receivables: [
+      {
+        id: receivable,
+        user_id: uid,
+        lesson_id: lesson,
+        payer_id: payer,
+        amount: 160000,
+        recognized_on: day,
+      },
+    ],
+    payment_methods: [
+      {
+        id: "66666666-6666-4666-8666-666666666666",
+        user_id: uid,
+        bank_name: "測試銀行",
+        bank_code: "000",
+        account_name: "測試教練",
+        account_number: "0000000000",
+        qr_path: uid + "/qr/test.png",
+        is_default: true,
+        archived: false,
+        notes: "",
+      },
+    ],
+  };
+}
+async function mock(page: Page, authenticated = true) {
+  const state = fixtures() as unknown as Record<
+    string,
+    Record<string, unknown>[]
+  >;
+  const qrPng = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = c.height = 120;
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, 120, 120);
+    ctx.fillStyle = "#111";
+    for (let i = 0; i < 10; i++)
+      for (let j = 0; j < 10; j++)
+        if ((i + j) % 3) ctx.fillRect(i * 10 + 10, j * 10 + 10, 8, 8);
+    return c.toDataURL("image/png").split(",")[1];
+  });
+  const calls: { name: string; args: Record<string, unknown> }[] = [];
+  if (authenticated)
+    await page.addInitScript(
+      ({ user }) => {
+        const payload = btoa(
+          JSON.stringify({
+            exp: Math.floor(Date.now() / 1000) + 3600,
+            sub: user.id,
+            aud: "authenticated",
+          }),
+        );
+        localStorage.setItem(
+          "sb-classflow-test-auth-token",
+          JSON.stringify({
+            access_token: "eyJhbGciOiJIUzI1NiJ9." + payload + ".test",
+            refresh_token: "test-refresh",
+            expires_at: Math.floor(Date.now() / 1000) + 3600,
+            expires_in: 3600,
+            token_type: "bearer",
+            user,
+          }),
+        );
+      },
+      { user },
+    );
+  await page.route("https://classflow-test.supabase.co/**", async (route) => {
+    const request = route.request(),
+      url = new URL(request.url());
+    if (
+      request.method() === "POST" &&
+      url.pathname.includes("/storage/v1/object/sign/")
+    )
+      return route.fulfill({
+        json: {
+          signedURL: "/object/sign/classflow-private/qr-test.png?token=test",
+        },
+      });
+    if (url.pathname.includes("/storage/v1/object/"))
+      return route.fulfill({
+        contentType: "image/png",
+        headers: { "access-control-allow-origin": "*" },
+        body: Buffer.from(qrPng, "base64"),
+      });
+    if (url.pathname.includes("/auth/v1/user"))
+      return route.fulfill({ json: user });
+    if (url.pathname.includes("/auth/v1/token"))
+      return route.fulfill({
+        status: 400,
+        json: { message: "Invalid login credentials" },
+      });
+    const rpcName = url.pathname.split("/rpc/")[1];
+    if (rpcName === "get_workspace") {
+      const { profiles, ...data } = state;
+      return route.fulfill({ json: { profile: profiles[0], data } });
+    }
+    if (rpcName) {
+      const args = request.postDataJSON();
+      calls.push({ name: rpcName, args });
+      return route.fulfill({ json: args.p_id ?? args.p_request_id ?? null });
+    }
+    const table = url.pathname.split("/rest/v1/")[1];
+    if (request.method() !== "GET")
+      return route.fulfill({ json: null, status: 201 });
+    if (table === "profiles") return route.fulfill({ json: state.profiles[0] });
+    return route.fulfill({ json: state[table] ?? [] });
+  });
+  return calls;
+}
+async function noOverflow(page: Page) {
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= innerWidth + 1,
+    ),
+  ).toBe(true);
+}
+test("登入錯誤與忘記密碼流程具備提示", async ({ page }) => {
+  await mock(page, false);
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "歡迎回來" })).toBeVisible();
+  await page.getByLabel("Email").fill("test@example.invalid");
+  await page.getByLabel("密碼", { exact: true }).fill("invalidpassword");
+  await page.getByRole("button", { name: "登入 ClassFlow" }).click();
+  await expect(page.locator(".error-box[role=alert]")).toContainText(
+    "Email 或密碼不正確",
+  );
+  await page.getByRole("button", { name: "忘記密碼？" }).click();
+  await expect(
+    page.getByRole("button", { name: "寄送重設密碼信" }),
+  ).toBeVisible();
+  await page.screenshot({ path: ".qa/auth-desktop.png", fullPage: true });
+});
+test("桌面全部頁面、排課表單與收款分配", async ({ page }) => {
+  const calls = await mock(page);
+  await page.goto("/dashboard/");
+  await expect(
+    page.getByRole("heading", { name: "測試教練，今天也順順的。" }),
+  ).toBeVisible();
+  await noOverflow(page);
+  await page.screenshot({ path: ".qa/dashboard-desktop.png", fullPage: true });
+  await page
+    .getByRole("button", { name: "新增課程", exact: true })
+    .first()
+    .click();
+  await page.getByLabel("課程名稱 *").fill("瀏覽器驗收課程");
+  await page
+    .getByRole("combobox", { name: "授課場地", exact: true })
+    .selectOption(venue);
+  await page.getByLabel("臨時授課對象").fill("瀏覽器測試");
+  await page.getByRole("button", { name: "建立課程", exact: true }).click();
+  await expect(page.getByRole("dialog")).not.toBeVisible();
+  expect(
+    calls.some(
+      (c) =>
+        c.name === "save_lesson" &&
+        c.args.p_data &&
+        (c.args.p_data as Record<string, unknown>).unit_price === 80000,
+    ),
+  ).toBe(true);
+  for (const [route, heading] of [
+    ["calendar", "行事曆排課"],
+    ["students", "學生與客戶"],
+    ["venues", "場地與合作單位"],
+    ["payments", "收款與帳單"],
+    ["reports", "財務報表"],
+    ["settings", "個人設定"],
+  ]) {
+    await page.goto("/" + route + "/");
+    await expect(
+      page.getByRole("heading", { name: heading, exact: true }),
+    ).toBeVisible();
+    await noOverflow(page);
+  }
+  await page.goto("/payments/");
+  await page.getByRole("button", { name: "登記收款", exact: true }).click();
+  await page
+    .getByRole("combobox", { name: "付款人 *", exact: true })
+    .selectOption(payer);
+  await page.getByLabel("實際收到金額").fill("1000");
+  await page.getByRole("button", { name: "依課程順序自動分配" }).click();
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "確認登記收款" }).click();
+  await expect(page.getByRole("dialog")).not.toBeVisible();
+  const payment = calls.find((c) => c.name === "record_payment");
+  expect(payment?.args.p_amount).toBe(100000);
+  expect(payment?.args.p_allocations).toEqual([
+    { receivable_id: receivable, amount: 100000 },
+  ]);
+});
+test("帳單 PNG 包含中文、QR 並可下載", async ({ page }) => {
+  await mock(page);
+  await page.goto("/payments/");
+  await page.getByRole("button", { name: "產生帳單", exact: true }).click();
+  await page
+    .getByRole("combobox", { name: "付款人 *", exact: true })
+    .selectOption(payer);
+  await page.getByRole("button", { name: "全選可開立課程" }).click();
+  await page.getByRole("button", { name: "產生 PNG 預覽" }).click();
+  await expect(page.getByRole("img", { name: /收款帳單預覽/ })).toBeVisible();
+  const downloaded = page.waitForEvent("download");
+  await page.getByRole("button", { name: "下載 PNG", exact: true }).click();
+  const file = await downloaded;
+  expect(file.suggestedFilename()).toBe("CF-PREVIEW.png");
+  await file.saveAs(".qa/invoice.png");
+  await page.screenshot({ path: ".qa/invoice-preview.png", fullPage: true });
+});
+test("手機 390px 全頁面無水平溢出，抽屜與表單可操作", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mock(page);
+  await page.goto("/dashboard/");
+  await expect(
+    page.getByRole("heading", { name: "測試教練，今天也順順的。" }),
+  ).toBeVisible();
+  await noOverflow(page);
+  await page.screenshot({ path: ".qa/dashboard-mobile.png", fullPage: true });
+  await page.getByRole("button", { name: "更多", exact: true }).click();
+  await expect(page.locator(".sidebar-open")).toBeVisible();
+  await page.getByRole("button", { name: "關閉導覽" }).click();
+  for (const route of [
+    "calendar",
+    "students",
+    "venues",
+    "payments",
+    "reports",
+    "settings",
+  ]) {
+    await page.goto("/" + route + "/");
+    await expect(page.locator(".page-title h1")).toBeVisible();
+    await noOverflow(page);
+  }
+  await page.goto("/calendar/");
+  await expect(page.locator(".fc-listWeek-view")).toBeVisible();
+  await page.getByRole("button", { name: "新增課程", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await noOverflow(page);
+  await page.screenshot({ path: ".qa/lesson-mobile.png", fullPage: true });
+  await page.getByRole("button", { name: "關閉", exact: true }).click();
+});
