@@ -9,7 +9,11 @@
 - [x] Phase 5 本機驗證：20 項單元／PostgreSQL 測試
 - [x] Phase 5 介面驗證：4 項 Edge 瀏覽器測試，包含 390px 手機及桌面
 - [x] TypeScript、Lint、正式 Build（詳細最終結果見交付訊息）
-- [ ] 真實 Supabase Migration 執行與平台 RLS／Storage 驗收
+- [x] 使用者在 Supabase 執行 Migration 並回報成功；18 個真實資料表與工作空間 RPC 已確認存在
+- [x] 真實 Supabase 連線、Email 註冊及確認信啟用、18 表與 RPC 匿名存取拒絕，共 20 項唯讀檢查
+- [x] 正式產物桌面／手機連接真實 Auth 的 2 項瀏覽器測試（不建立帳號、不發送郵件）
+- [x] 使用者已確認並儲存正式 Site URL 與驗證／重設密碼 Redirect URLs
+- [ ] 已登入 A／B 帳號的真實 RLS／Storage 隔離驗收
 - [ ] 真實註冊、驗證信、忘記密碼、重設密碼及兩台實體裝置同步
 - [ ] 真實付款證明／銀行 QR 上傳及跨帳號 signed URL 驗證
 
@@ -32,9 +36,11 @@
 | 不同帳號隔離 | PostgreSQL 角色、RLS、複合外鍵、RPC、Storage policy 測試 |
 | 財務口徑與圖表 | 應收／實收／預收／成本獨立，付款及退款日期測試；同一查詢快照 |
 | 歷史及資料保護 | 封存、作廢、不可覆寫圖片、課程與金融異動紀錄、BOM CSV |
-| 跨裝置與真實雲端 | 程式使用 Supabase、focus 更新與輪詢；真實雲端測試目前 skipped |
+| 跨裝置與真實雲端 | 真實連線、匿名權限與正式登入畫面已驗證；A／B 登入、跨裝置與私人圖片驗收仍須測試帳號 |
 
 `tests/browser` 使用隔離 fixture 驗證 UI；`tests/database.test.ts` 使用實際 PostgreSQL 引擎但最小化模擬 Supabase 平台表；兩者均不冒充真實雲端驗收。測試資料不包含真實個資，也不進入正式網頁。
+
+`cloud:preflight` 與 `test:cloud:browser` 使用 `.env.local` 連接真實 Supabase，分別檢查唯讀匿名權限及正式產物登入畫面；它們不等同已登入帳號的業務資料驗收。公開連線設定已寫入忽略的 `.env.local` 及 Sites 環境設定，原始碼與 Git 不包含其值。
 
 ## 目前設計邊界
 

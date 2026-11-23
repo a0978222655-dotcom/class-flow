@@ -15,9 +15,12 @@ const required = [
 test(
   "真實 Supabase：跨 session 同步與 A/B 帳號 RLS 隔離（保留封存測試紀錄）",
   {
-    skip: required.some((v) => !v)
-      ? "尚未提供 Supabase 與兩組可拋棄測試帳號"
-      : false,
+    skip:
+      !url || !key
+        ? "尚未提供 Supabase 公開連線設定"
+        : required.slice(2).some((v) => !v)
+          ? "尚未提供兩組已驗證的可拋棄測試帳號"
+          : false,
   },
   async () => {
     const options = {

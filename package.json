@@ -10,6 +10,8 @@
     "test": "tsx --test tests/*.test.ts",
     "test:cloud": "node --env-file-if-exists=.env.local --import tsx --test tests/cloud.integration.ts",
     "test:browser": "playwright test",
+    "cloud:preflight": "node --env-file=.env.local scripts/cloud-preflight.mjs",
+    "test:cloud:browser": "node --env-file=.env.local node_modules/@playwright/test/cli.js test --config=playwright.cloud.config.ts",
     "format": "prettier --write src tests *.ts *.mjs *.json",
     "check": "npm run test && npm run typecheck && npm run lint && npm run build"
   },

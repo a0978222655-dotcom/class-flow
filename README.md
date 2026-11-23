@@ -139,6 +139,16 @@ CLASSFLOW_TEST_PASSWORD_B=
 npm.cmd run test:cloud
 ```
 
+尚未準備測試帳號時，可先執行以下真實雲端唯讀檢查，以及正式建置產物的登入畫面檢查：
+
+```powershell
+npm.cmd run cloud:preflight
+npm.cmd run build
+npm.cmd run test:cloud:browser
+```
+
+`cloud:preflight` 驗證公開金鑰、Email 註冊與確認設定、18 個業務資料表存在且拒絕匿名讀取，以及工作空間 RPC 拒絕匿名呼叫。`test:cloud:browser` 使用真實 Supabase Auth，檢查桌面登入及手機註冊畫面；僅送出一筆不存在的測試帳號登入，不建立帳號或發送驗證信。兩者都不能取代已登入 A／B 帳號的資料隔離、收款與私人圖片驗收。
+
 未提供設定時，此測試明確標為 skipped。測試只使用公開金鑰登入，驗證不同 session 同步、A/B 資料隔離、越權操作及私人圖片 signed URL；產生的合成測試學生會封存，測試圖片留在私人 bucket，不使用真實個資。正式啟用前仍需實際確認註冊驗證信、忘記密碼信與兩台裝置操作。
 
 ## 正式部署
