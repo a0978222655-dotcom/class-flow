@@ -36,7 +36,9 @@ export function errorText(error: unknown) {
         ? String(error.message)
         : String(error);
   if (/fetch|network|Failed to fetch/i.test(message))
-    return "目前無法連線，請確認網路後重試。資料尚未送出。";
+    return "目前無法確認雲端結果，請檢查網路後重新確認。";
+  if (/abort|timeout/i.test(message))
+    return "連線逾時，請檢查網路並重新確認雲端結果。";
   if (/Invalid login credentials/.test(message)) return "Email 或密碼不正確。";
   if (/Email not confirmed/.test(message))
     return "請先開啟驗證信，完成信箱驗證。";

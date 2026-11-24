@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   Pencil,
   CheckCircle2,
@@ -8,9 +8,11 @@ import {
   FileImage,
   History,
   CalendarDays,
+  RefreshCw,
 } from "lucide-react";
 import type { Lesson } from "@/lib/types";
 import { dateLabel, timeLabel } from "@/lib/dates";
+import { useClock } from "@/lib/hooks";
 import { lessonPaid } from "@/lib/finance";
 import { money } from "@/lib/money";
 import { useApp, rpc } from "./provider";
@@ -25,14 +27,31 @@ export function LessonDetail({
   lesson: Lesson;
   onClose: () => void;
 }) {
-  const { data, busy, run } = useApp(),
+  const { data, busy, run, refresh } = useApp(),
     [mode, setMode] = useState("detail");
+  const [feedback, setFeedback] = useState<{
+    message: string;
+    error?: boolean;
+  } | null>(null);
+  const [pending, setPending] = useState<string | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [saving, setSaving] = useState<string | null>(null);
+  const confirmationLock = useRef(false);
+  const now = useClock();
   const lesson = data.lessons.find((l) => l.id === incoming.id) ?? incoming;
   const attendees = data.lesson_attendees.filter(
       (a) => a.lesson_id === lesson.id && !a.archived,
     ),
     paid = lessonPaid(data, lesson);
   const status = async (next: string) => {
+    if (busy || checking || pending) return;
+    if (next === "completed" && Date.parse(lesson.ends_at) > Date.now()) {
+      setFeedback({
+        error: true,
+        message: `這堂課預定於 ${dateLabel(lesson.ends_at)} ${timeLabel(lesson.ends_at)} 結束，目前尚未結束。若已上完，請先用「編輯／改期」修正實際日期與時間。`,
+      });
+      return;
+    }
     if (
       next === "cancelled" &&
       !window.confirm(
@@ -40,7 +59,9 @@ export function LessonDetail({
       )
     )
       return;
-    await run(
+    setFeedback({ message: "正在儲存並確認雲端結果…" });
+    setSaving(next);
+    const saved = await run(
       () =>
         rpc("save_lesson", {
           p_id: lesson.id,
@@ -54,7 +75,54 @@ export function LessonDetail({
           p_allow_conflicts: true,
         }),
       next === "completed" ? "已標記完成，應收與成本已更新" : "課程已取消",
+      {
+        verify: (snapshot) =>
+          snapshot.data.lessons.some(
+            (l) => l.id === lesson.id && l.status === next,
+          ),
+        onError: (message, needsConfirmation) => {
+          setFeedback({ message, error: true });
+          if (needsConfirmation) setPending(next);
+        },
+      },
     );
+    setSaving(null);
+    if (saved)
+      setFeedback({
+        message:
+          next === "completed"
+            ? "已確認雲端儲存：課程已完成，應收資料已更新。"
+            : "已確認雲端儲存：課程已取消。",
+      });
+  };
+  const confirmResult = async () => {
+    if (confirmationLock.current || !pending) return;
+    confirmationLock.current = true;
+    setChecking(true);
+    try {
+      const snapshot = await refresh();
+      if (!snapshot) {
+        setFeedback({
+          error: true,
+          message:
+            "目前無法確認雲端結果。請檢查網路後再按「重新確認」，不會重複送出變更。",
+        });
+        return;
+      }
+      const current = snapshot.data.lessons.find((l) => l.id === lesson.id);
+      setFeedback(
+        current?.status === pending
+          ? { message: `已確認雲端儲存：課程${statusLabels[pending]}。` }
+          : {
+              error: true,
+              message: `雲端目前為「${current ? statusLabels[current.status] : "找不到課程"}」，已載入最新資料，請確認後再操作。`,
+            },
+      );
+      setPending(null);
+    } finally {
+      setChecking(false);
+      confirmationLock.current = false;
+    }
   };
   if (mode === "edit")
     return <LessonForm lesson={lesson} onClose={() => setMode("detail")} />;
@@ -70,7 +138,90 @@ export function LessonDetail({
     .filter((l) => l.lesson_id === lesson.id)
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
   return (
-    <Modal title={lesson.name} wide onClose={onClose}>
+    <Modal
+      title={lesson.name}
+      wide
+      onClose={onClose}
+      footer={
+        <>
+          <div
+            className={`lesson-feedback ${feedback?.error ? "notice-error" : ""}`}
+            role="status"
+            aria-live="polite"
+          >
+            {feedback?.message ??
+              (lesson.status === "scheduled" && Date.parse(lesson.ends_at) > now
+                ? `預定 ${dateLabel(lesson.ends_at)} ${timeLabel(lesson.ends_at)} 結束；結束後可標記完成。`
+                : "操作後會重新讀取雲端，確認儲存結果。")}
+          </div>
+          <div className="lesson-actions">
+            <Button
+              variant="secondary"
+              disabled={busy || checking || !!pending}
+              onClick={() => setMode("edit")}
+            >
+              <Pencil size={15} />
+              編輯／改期
+            </Button>
+            {pending ? (
+              <Button
+                variant="secondary"
+                busy={checking}
+                disabled={busy}
+                onClick={confirmResult}
+              >
+                <RefreshCw size={15} />
+                重新確認
+              </Button>
+            ) : (
+              <Button
+                variant="secondary"
+                busy={busy && saving === "completed"}
+                disabled={busy || checking || lesson.status !== "scheduled"}
+                onClick={() => status("completed")}
+              >
+                <CheckCircle2 size={15} />
+                {lesson.status === "completed" ? "已完成" : "標記完成"}
+              </Button>
+            )}
+            <Button
+              variant="secondary"
+              disabled={busy || checking || !!pending || !lesson.payer_id}
+              onClick={() => setMode("payment")}
+            >
+              <Wallet size={15} />
+              登記收款
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={busy || checking || !!pending || !lesson.payer_id}
+              onClick={() => setMode("invoice")}
+            >
+              <FileImage size={15} />
+              產生帳單
+            </Button>
+            <Button
+              variant="danger"
+              busy={busy && saving === "cancelled"}
+              disabled={
+                busy || checking || !!pending || lesson.status === "cancelled"
+              }
+              onClick={() => status("cancelled")}
+            >
+              <Ban size={15} />
+              {lesson.status === "cancelled" ? "已取消" : "取消課程"}
+            </Button>
+            <Button
+              variant="ghost"
+              disabled={busy || checking}
+              onClick={onClose}
+            >
+              關閉視窗
+            </Button>
+          </div>
+        </>
+      }
+    >
       <div className="actions" style={{ marginBottom: 22 }}>
         <Badge
           tone={
@@ -196,48 +347,6 @@ export function LessonDetail({
           {lesson.notes || "尚無備註"}
         </p>
       </section>
-      <div className="actions">
-        <Button variant="secondary" onClick={() => setMode("edit")}>
-          <Pencil size={15} />
-          編輯／改期
-        </Button>
-        {lesson.status === "scheduled" && (
-          <Button
-            variant="secondary"
-            busy={busy}
-            onClick={() => status("completed")}
-          >
-            <CheckCircle2 size={15} />
-            標記完成
-          </Button>
-        )}
-        <Button
-          variant="secondary"
-          onClick={() => setMode("payment")}
-          disabled={!lesson.payer_id}
-        >
-          <Wallet size={15} />
-          登記收款
-        </Button>
-        <Button
-          variant="secondary"
-          onClick={() => setMode("invoice")}
-          disabled={!lesson.payer_id}
-        >
-          <FileImage size={15} />
-          產生帳單
-        </Button>
-        {lesson.status !== "cancelled" && (
-          <Button
-            variant="danger"
-            busy={busy}
-            onClick={() => status("cancelled")}
-          >
-            <Ban size={15} />
-            取消課程
-          </Button>
-        )}
-      </div>
       <section className="form-section">
         <h3 style={{ display: "flex", alignItems: "center", gap: 7 }}>
           <History size={17} />

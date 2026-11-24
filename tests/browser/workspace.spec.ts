@@ -113,11 +113,26 @@ function fixtures() {
     ],
   };
 }
-async function mock(page: Page, authenticated = true) {
+interface MockOptions {
+  lesson?: Record<string, unknown>;
+  saveError?: string;
+  conflictOnce?: boolean;
+  lostResponse?: boolean;
+  failReadAfterSave?: boolean;
+  gate?: Promise<void>;
+  noProfile?: boolean;
+}
+async function mock(
+  page: Page,
+  authenticated = true,
+  options: MockOptions = {},
+) {
   const state = fixtures() as unknown as Record<
     string,
     Record<string, unknown>[]
   >;
+  if (options.lesson) Object.assign(state.lessons[0], options.lesson);
+  if (options.noProfile) state.profiles = [];
   const qrPng = await page.evaluate(() => {
     const c = document.createElement("canvas");
     c.width = c.height = 120;
@@ -182,12 +197,58 @@ async function mock(page: Page, authenticated = true) {
       });
     const rpcName = url.pathname.split("/rpc/")[1];
     if (rpcName === "get_workspace") {
+      if (
+        options.failReadAfterSave &&
+        calls.some((c) => c.name === "save_lesson")
+      )
+        return route.fulfill({
+          status: 503,
+          json: { message: "Failed to fetch" },
+        });
       const { profiles, ...data } = state;
-      return route.fulfill({ json: { profile: profiles[0], data } });
+      return route.fulfill({ json: { profile: profiles[0] ?? null, data } });
     }
     if (rpcName) {
       const args = request.postDataJSON();
       calls.push({ name: rpcName, args });
+      if (rpcName === "save_lesson") {
+        await options.gate;
+        const current = state.lessons.find((l) => l.id === args.p_id);
+        if (options.conflictOnce && current) {
+          options.conflictOnce = false;
+          current.version = Number(current.version) + 1;
+          return route.fulfill({
+            status: 409,
+            json: {
+              code: "P0001",
+              message: "課程已更新或無存取權，請重新載入",
+            },
+          });
+        }
+        if (options.saveError)
+          return route.fulfill({
+            status: 400,
+            json: { code: "P0001", message: options.saveError },
+          });
+        if (current) {
+          Object.assign(current, args.p_data, {
+            version: Number(current.version) + 1,
+          });
+          state.lesson_change_logs.unshift({
+            id: crypto.randomUUID(),
+            lesson_id: lesson,
+            entity: "lessons",
+            action: "UPDATE",
+            created_at: new Date().toISOString(),
+            after_data: args.p_data,
+          });
+        }
+        if (options.lostResponse)
+          return route.fulfill({
+            status: 503,
+            json: { message: "Failed to fetch" },
+          });
+      }
       return route.fulfill({ json: args.p_id ?? args.p_request_id ?? null });
     }
     const table = url.pathname.split("/rest/v1/")[1];
@@ -350,4 +411,220 @@ test("離線時阻擋收款送出，恢復連線不會自動補送", async ({ pa
   await context.setOffline(false);
   await expect(page.locator(".connection-banner")).not.toBeVisible();
   expect(calls.filter((c) => c.name === "record_payment")).toHaveLength(0);
+});
+
+const pastLesson = () => ({
+  status: "scheduled",
+  completed_at: null,
+  starts_at: new Date(Date.now() - 7200000).toISOString(),
+  ends_at: new Date(Date.now() - 3600000).toISOString(),
+});
+async function openLesson(page: Page) {
+  await page.goto("/calendar/");
+  await page.getByRole("button", { name: "歷史清單", exact: true }).click();
+  await page.getByRole("button", { name: "測試肌力課", exact: true }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+}
+async function stableBox(page: Page) {
+  return {
+    dialog: await page.getByRole("dialog").boundingBox(),
+    actions: await page.locator(".lesson-actions").boundingBox(),
+    button: await page.locator(".lesson-actions > button").nth(1).boundingBox(),
+    scroll: await page.locator(".modal-body").evaluate((n) => n.scrollTop),
+  };
+}
+test("平板完成課程：送出、確認與歷史新增均不移動視窗，重新載入仍為已完成", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 820, height: 1180 });
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const calls = await mock(page, true, { lesson: pastLesson(), gate });
+  await openLesson(page);
+  await page.locator(".modal-body").evaluate((n) => {
+    n.scrollTop = 200;
+  });
+  const before = await stableBox(page);
+  await page.getByRole("button", { name: "標記完成", exact: true }).click();
+  await expect(page.locator(".lesson-feedback")).toContainText("正在儲存");
+  expect(await stableBox(page)).toEqual(before);
+  await expect(
+    page.getByRole("button", { name: "標記完成", exact: true }),
+  ).toBeDisabled();
+  release();
+  await expect(page.locator(".lesson-feedback")).toContainText(
+    "已確認雲端儲存",
+  );
+  expect(await stableBox(page)).toEqual(before);
+  await expect(
+    page.getByRole("button", { name: "已完成", exact: true }),
+  ).toBeDisabled();
+  expect(calls.filter((c) => c.name === "save_lesson")).toHaveLength(1);
+  await page.screenshot({ path: ".qa/lesson-tablet-fixed.png" });
+  await page.reload();
+  await page.getByRole("button", { name: "歷史清單", exact: true }).click();
+  await page.getByRole("button", { name: "測試肌力課", exact: true }).click();
+  await expect(
+    page.getByRole("button", { name: "已完成", exact: true }),
+  ).toBeDisabled();
+});
+test("手機未結束課程：原因在固定視窗內顯示，可直接編輯實際時間", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const calls = await mock(page, true, {
+    lesson: {
+      ...pastLesson(),
+      ends_at: new Date(Date.now() + 3600000).toISOString(),
+    },
+  });
+  await openLesson(page);
+  const before = await stableBox(page);
+  await page.getByRole("button", { name: "標記完成", exact: true }).click();
+  await expect(page.locator(".lesson-feedback")).toContainText("目前尚未結束");
+  expect(await stableBox(page)).toEqual(before);
+  expect(calls.filter((c) => c.name === "save_lesson")).toHaveLength(0);
+  await noOverflow(page);
+  await page.screenshot({ path: ".qa/lesson-phone-validation.png" });
+  await page.getByRole("button", { name: "編輯／改期", exact: true }).click();
+  await expect(page.getByLabel("課程名稱 *")).toHaveValue("測試肌力課");
+});
+test("後端拒絕儲存：錯誤在視窗內可見且不移動按鈕", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await mock(page, true, {
+    lesson: pastLesson(),
+    saveError: "帳單已鎖定，請先作廢帳單",
+  });
+  await openLesson(page);
+  const before = await stableBox(page);
+  await page.getByRole("button", { name: "標記完成", exact: true }).click();
+  await expect(page.locator(".lesson-feedback")).toContainText("帳單已鎖定");
+  expect(await stableBox(page)).toEqual(before);
+  await expect(
+    page.getByRole("button", { name: "標記完成", exact: true }),
+  ).toBeEnabled();
+});
+test("儲存後讀取失敗：重新確認只讀取結果，不重複送出", async ({ page }) => {
+  const options: MockOptions = {
+    lesson: pastLesson(),
+    failReadAfterSave: true,
+  };
+  const calls = await mock(page, true, options);
+  await openLesson(page);
+  await page.getByRole("button", { name: "標記完成", exact: true }).click();
+  await expect(page.locator(".lesson-feedback")).toContainText(
+    "暫時無法讀取雲端結果",
+  );
+  await expect(page.locator(".lesson-feedback")).not.toContainText(
+    "已確認雲端儲存",
+  );
+  await page.getByRole("button", { name: "重新確認", exact: true }).click();
+  await expect(page.locator(".lesson-feedback")).toContainText(
+    "目前無法確認雲端結果",
+  );
+  options.failReadAfterSave = false;
+  await page.getByRole("button", { name: "重新確認", exact: true }).click();
+  await expect(page.locator(".lesson-feedback")).toContainText(
+    "已確認雲端儲存",
+  );
+  await expect(
+    page.getByRole("button", { name: "已完成", exact: true }),
+  ).toBeDisabled();
+  expect(calls.filter((c) => c.name === "save_lesson")).toHaveLength(1);
+});
+test("儲存回應遺失但實際已提交：以雲端結果確認，不重複寫入", async ({
+  page,
+}) => {
+  const calls = await mock(page, true, {
+    lesson: pastLesson(),
+    lostResponse: true,
+  });
+  await openLesson(page);
+  await page.getByRole("button", { name: "標記完成", exact: true }).click();
+  await expect(page.locator(".lesson-feedback")).toContainText(
+    "已確認雲端儲存",
+  );
+  expect(calls.filter((c) => c.name === "save_lesson")).toHaveLength(1);
+});
+test("其他裝置更新版本：顯示衝突並取得新版本，重試可以儲存", async ({
+  page,
+}) => {
+  const calls = await mock(page, true, {
+    lesson: pastLesson(),
+    conflictOnce: true,
+  });
+  await openLesson(page);
+  await page.getByRole("button", { name: "標記完成", exact: true }).click();
+  await expect(page.locator(".lesson-feedback")).toContainText("課程已更新");
+  await page.getByRole("button", { name: "標記完成", exact: true }).click();
+  await expect(page.locator(".lesson-feedback")).toContainText(
+    "已確認雲端儲存",
+  );
+  expect(
+    calls.filter((c) => c.name === "save_lesson").map((c) => c.args.p_version),
+  ).toEqual([1, 2]);
+});
+test("平板直橫向固定導覽、全頁無溢出，背景重新整理保留行事曆與表單", async ({
+  page,
+}) => {
+  await mock(page);
+  for (const size of [
+    { width: 768, height: 1024 },
+    { width: 1024, height: 768 },
+    { width: 1366, height: 1024 },
+  ]) {
+    await page.setViewportSize(size);
+    for (const route of [
+      "dashboard",
+      "calendar",
+      "students",
+      "venues",
+      "payments",
+      "reports",
+      "settings",
+    ]) {
+      await page.goto(`/${route}/`);
+      await expect(page.locator(".page-title h1")).toBeVisible();
+      await expect(page.locator(".sidebar")).toHaveCSS("width", "104px");
+      await noOverflow(page);
+      if (route === "calendar")
+        await page.screenshot({
+          path: `.qa/calendar-tablet-${size.width}.png`,
+          fullPage: true,
+        });
+    }
+  }
+  await page.goto("/calendar/");
+  await expect(page.locator(".fc-timeGridWeek-view")).toBeVisible();
+  await page.getByRole("button", { name: "下個", exact: true }).click();
+  const selected = await page.locator(".fc-toolbar-title").textContent();
+  await page.getByRole("button", { name: "新增課程", exact: true }).click();
+  await page.getByLabel("課程名稱 *").fill("尚未送出的課程");
+  const reads = page.waitForResponse((r) =>
+    r.url().includes("/rpc/get_workspace"),
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await reads;
+  await expect(page.getByLabel("課程名稱 *")).toHaveValue("尚未送出的課程");
+  await expect(page.locator(".fc-toolbar-title")).toHaveText(selected!);
+  expect(await page.evaluate(() => document.body.style.overflow)).toBe(
+    "hidden",
+  );
+  await page.getByRole("button", { name: "關閉", exact: true }).click();
+  expect(await page.evaluate(() => document.body.style.overflow)).not.toBe(
+    "hidden",
+  );
+});
+test("初次設定期間背景更新不會重設輸入內容", async ({ page }) => {
+  await mock(page, true, { noProfile: true });
+  await page.goto("/dashboard/");
+  await page.getByLabel("你的姓名 *").fill("保留中的姓名");
+  const reads = page.waitForResponse((r) =>
+    r.url().includes("/rpc/get_workspace"),
+  );
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await reads;
+  await expect(page.getByLabel("你的姓名 *")).toHaveValue("保留中的姓名");
 });

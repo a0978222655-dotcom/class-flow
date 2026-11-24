@@ -1,6 +1,9 @@
 "use client";
 import { useEffect, useRef, type ReactNode } from "react";
 import { X, LoaderCircle, CalendarDays, Plus } from "lucide-react";
+import { useNotice } from "./provider";
+let scrollLocks = 0;
+let previousOverflow = "";
 export function Button({
   children,
   busy,
@@ -14,10 +17,17 @@ export function Button({
     <button
       {...props}
       disabled={props.disabled || busy}
+      aria-busy={busy || undefined}
       className={`btn btn-${variant} ${props.className ?? ""}`}
     >
-      {busy && <LoaderCircle size={17} className="spin" />}
-      {children}
+      {busy && (
+        <span className="button-spinner" aria-hidden="true">
+          <LoaderCircle size={17} className="spin" />
+        </span>
+      )}
+      <span className="button-label" style={busy ? { opacity: 0 } : undefined}>
+        {children}
+      </span>
     </button>
   );
 }
@@ -43,17 +53,25 @@ export function Modal({
   children,
   onClose,
   wide = false,
+  footer,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   wide?: boolean;
+  footer?: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const notice = useNotice();
   useEffect(() => {
     const node = ref.current;
+    if (scrollLocks++ === 0) previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     node?.showModal();
-    return () => node?.close();
+    return () => {
+      node?.close();
+      if (--scrollLocks === 0) document.body.style.overflow = previousOverflow;
+    };
   }, []);
   return (
     <dialog
@@ -75,7 +93,17 @@ export function Modal({
           <X size={20} />
         </button>
       </header>
+      {!footer && (
+        <div
+          className={`modal-notice ${notice?.isError ? "notice-error" : ""}`}
+          role="status"
+          aria-live="polite"
+        >
+          {notice?.message}
+        </div>
+      )}
       <div className="modal-body">{children}</div>
+      {footer && <footer className="modal-footer">{footer}</footer>}
     </dialog>
   );
 }

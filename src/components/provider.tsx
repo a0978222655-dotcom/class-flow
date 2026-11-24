@@ -13,6 +13,18 @@ import { CheckCircle2, AlertCircle, X } from "lucide-react";
 import { emptyData, type DataSet, type Profile } from "@/lib/types";
 import { configured, errorText, supabase } from "@/lib/supabase";
 
+interface Workspace {
+  profile: Profile | null;
+  data: DataSet;
+}
+interface Notice {
+  message: string;
+  isError: boolean;
+}
+interface RunOptions {
+  verify?: (snapshot: Workspace) => boolean;
+  onError?: (message: string, needsConfirmation: boolean) => void;
+}
 interface Context {
   user: User | null;
   profile: Profile | null;
@@ -21,20 +33,37 @@ interface Context {
   ready: boolean;
   busy: boolean;
   error: string;
-  refresh: () => Promise<void>;
-  run: (work: () => Promise<unknown>, message?: string) => Promise<boolean>;
+  loaded: boolean;
+  notice: Notice | null;
+  refresh: () => Promise<Workspace | null>;
+  run: (
+    work: () => Promise<unknown>,
+    message?: string,
+    options?: RunOptions,
+  ) => Promise<boolean>;
   notify: (message: string, isError?: boolean) => void;
 }
 const AppContext = createContext<Context | null>(null);
+export function useNotice() {
+  return useContext(AppContext)?.notice ?? null;
+}
 export function useApp() {
   const c = useContext(AppContext);
   if (!c) throw new Error("缺少應用程式內容");
   return c;
 }
 export async function rpc(name: string, args: Record<string, unknown>) {
-  const { data, error } = await supabase().rpc(name, args);
-  if (error) throw error;
-  return data;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 20000);
+  try {
+    const { data, error } = await supabase()
+      .rpc(name, args)
+      .abortSignal(controller.signal);
+    if (error) throw error;
+    return data;
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 export function AppProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null),
@@ -42,12 +71,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [data, setData] = useState<DataSet>(emptyData),
     [ready, setReady] = useState(!configured),
     [loading, setLoading] = useState(configured),
+    [loaded, setLoaded] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  const [toast, setToast] = useState<{
-    message: string;
-    isError: boolean;
-  } | null>(null);
+  const [toast, setToast] = useState<Notice | null>(null);
+  const userId = user?.id ?? null;
   const generation = useRef(0),
     uid = useRef<string | null>(null),
     mutationLock = useRef(false);
@@ -73,6 +101,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
         generation.current++;
         setData(emptyData);
         setProfile(null);
+        setLoaded(false);
+        setToast(null);
+        setError("");
         setLoading(Boolean(next));
       }
       uid.current = next?.id ?? null;
@@ -94,46 +125,49 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
   }, []);
   const refresh = useCallback(async () => {
-    if (!user) return;
+    if (!userId) return null;
     const seq = ++generation.current,
-      requestedUser = user.id;
+      requestedUser = userId;
     setLoading(true);
     try {
-      const snapshot = (await rpc("get_workspace", {})) as {
-        profile: Profile | null;
-        data: DataSet;
-      };
+      const snapshot = (await rpc("get_workspace", {})) as Workspace;
       if (seq === generation.current && uid.current === requestedUser) {
         setProfile(snapshot.profile);
         setData(snapshot.data);
         setError("");
+        setLoaded(true);
+        return snapshot;
       }
+      return null;
     } catch (e) {
       if (seq === generation.current) setError(errorText(e));
+      return null;
     } finally {
       if (seq === generation.current) setLoading(false);
     }
-  }, [user]);
+  }, [userId]);
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
     const timer = setTimeout(() => void refresh(), 0);
     return () => clearTimeout(timer);
-  }, [user, refresh]);
+  }, [userId, refresh]);
   useEffect(() => {
-    if (!user) return;
+    if (!userId) return;
     let timer: ReturnType<typeof setTimeout>;
     const schedule = () => {
       clearTimeout(timer);
-      timer = setTimeout(() => void refresh(), 500);
+      timer = setTimeout(() => {
+        if (!mutationLock.current) void refresh();
+      }, 500);
     };
     const visible = () => {
       if (document.visibilityState === "visible") schedule();
     };
     const channel = supabase()
-      .channel(`classflow-${user.id}`)
+      .channel(`classflow-${userId}`)
       .on(
         "postgres_changes",
-        { event: "*", schema: "public", filter: `user_id=eq.${user.id}` },
+        { event: "*", schema: "public", filter: `user_id=eq.${userId}` },
         schedule,
       )
       .subscribe();
@@ -151,20 +185,53 @@ export function AppProvider({ children }: { children: ReactNode }) {
       window.removeEventListener("online", schedule);
       document.removeEventListener("visibilitychange", visible);
     };
-  }, [user, refresh]);
-  const run = async (work: () => Promise<unknown>, message = "已儲存") => {
+  }, [userId, refresh]);
+  const run = async (
+    work: () => Promise<unknown>,
+    message = "已儲存",
+    options: RunOptions = {},
+  ) => {
     if (mutationLock.current) return false;
     mutationLock.current = true;
     setBusy(true);
+    setToast(null);
+    let attempted = false;
     try {
       if (!navigator.onLine)
         throw new Error("目前沒有網路，無法儲存變更。請連線後再試。");
+      attempted = true;
       await work();
+      // Signing out intentionally clears the workspace.
+      if (!uid.current) {
+        notify(message);
+        return true;
+      }
+      const snapshot = await refresh();
+      if (options.verify && (!snapshot || !options.verify(snapshot))) {
+        const reason = snapshot
+          ? "雲端狀態與這次操作不同，請重新確認最新狀態。"
+          : "變更已送出，但暫時無法讀取雲端結果。請按「重新確認」，不會重複送出。";
+        options.onError?.(reason, true);
+        notify(reason, true);
+        return false;
+      }
+      if (!snapshot) {
+        notify("變更已儲存，但暫時無法讀取最新資料，請重新整理。", true);
+        return true;
+      }
       notify(message);
-      await refresh();
       return true;
     } catch (e) {
-      notify(errorText(e), true);
+      // A lost response may follow a committed write. Read before allowing a retry.
+      const snapshot =
+        options.verify && navigator.onLine ? await refresh() : null;
+      if (snapshot && options.verify?.(snapshot)) {
+        notify(message);
+        return true;
+      }
+      const reason = errorText(e);
+      options.onError?.(reason, attempted && !snapshot);
+      notify(reason, true);
       return false;
     } finally {
       mutationLock.current = false;
@@ -181,6 +248,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         loading,
         busy,
         error,
+        loaded,
+        notice: toast,
         refresh,
         run,
         notify,
@@ -189,7 +258,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       {children}
       {toast && (
         <div
-          className={`toast ${toast.isError ? "toast-error" : ""}`}
+          className={`toast global-toast ${toast.isError ? "toast-error" : ""}`}
           role="status"
         >
           {toast.isError ? (

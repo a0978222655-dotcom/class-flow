@@ -28,6 +28,7 @@ export function CalendarPage() {
     [from, setFrom] = useState(""),
     [to, setTo] = useState("");
   const small = useMedia("(max-width:760px)");
+  const tablet = useMedia("(min-width:761px) and (max-width:1366px)");
   const lessons = data.lessons.filter(
     (l) =>
       (!venue || l.venue_id === venue) &&
@@ -180,7 +181,6 @@ export function CalendarPage() {
         <div className="panel calendar-panel">
           {small !== null && (
             <FullCalendar
-              key={String(small)}
               plugins={[
                 dayGridPlugin,
                 timeGridPlugin,
@@ -188,7 +188,9 @@ export function CalendarPage() {
                 listPlugin,
                 luxonPlugin,
               ]}
-              initialView={small ? "listWeek" : "dayGridMonth"}
+              initialView={
+                small ? "listWeek" : tablet ? "timeGridWeek" : "dayGridMonth"
+              }
               locale={zhTwLocale}
               timeZone="Asia/Taipei"
               headerToolbar={{
@@ -205,8 +207,29 @@ export function CalendarPage() {
                 day: "日",
                 list: "課表",
               }}
-              height="auto"
+              height="clamp(460px, calc(100svh - 320px), 820px)"
               firstDay={1}
+              dayHeaderContent={(info) =>
+                info.view.type === "dayGridMonth" ? (
+                  info.text
+                ) : (
+                  <span className="calendar-day-heading">
+                    <span>
+                      {new Intl.DateTimeFormat("zh-TW", {
+                        timeZone: "Asia/Taipei",
+                        weekday: "short",
+                      }).format(info.date)}
+                    </span>
+                    <strong>
+                      {new Intl.DateTimeFormat("zh-TW", {
+                        timeZone: "Asia/Taipei",
+                        month: "numeric",
+                        day: "numeric",
+                      }).format(info.date)}
+                    </strong>
+                  </span>
+                )
+              }
               allDaySlot={false}
               slotMinTime="06:00:00"
               slotMaxTime="23:00:00"

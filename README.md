@@ -124,7 +124,7 @@ npm.cmd run test:browser
 
 單元與資料庫測試使用 PGlite（實際 PostgreSQL 引擎），執行同一份 Migration，並以不同 database role 及 JWT subject 測試 RLS、跨帳號複合外鍵、私人圖片 policy、交易回滾、部分付款、退款、抽成、帳單快照與重複排課。Auth/Storage 的平台表結構在測試中最小化模擬；這不等同真實 Supabase 服務已驗收。
 
-瀏覽器測試透過已安裝的 Microsoft Edge 執行，包含桌面與 390px 手機寬度、主要頁面、表單、課程與收款 API 請求、中文及 QR PNG 產生／下載。使用攔截的 Supabase 測試回應，**測試 fixture 不會匯入正式應用程式或正式建置**。其他電腦可先安裝 Playwright Chromium，並設定 `CLASSFLOW_BROWSER_CHANNEL=chromium`。截圖與下載樣本存於被忽略的 `.qa/`。
+瀏覽器測試透過已安裝的 Microsoft Edge 執行，包含桌面、390px 手機與 768／1024／1366px 平板、主要頁面、表單、課程與收款 API 請求、中文及 QR PNG 產生／下載。驗證課程完成前後視窗和按鈕不位移、重新載入後仍保留狀態、未結束課程說明、後端錯誤可見、版本衝突後重試、回應遺失與讀取失敗不重複送出。使用攔截的 Supabase 測試回應，**測試 fixture 不會匯入正式應用程式或正式建置**。其他電腦可先安裝 Playwright Chromium，並設定 `CLASSFLOW_BROWSER_CHANNEL=chromium`。截圖與下載樣本存於被忽略的 `.qa/`。
 
 真實雲端測試另行執行，先在 `.env.local` 設定兩組**可拋棄且完成信箱驗證**的測試帳號：
 
@@ -175,6 +175,8 @@ npm.cmd run build
 ## 手機 App（PWA）
 
 正式網址為 <https://classflow-coach.a0978222655.chatgpt.site>。依使用者要求已改為公開入口，開啟網站無須 GPT 帳號；業務資料仍須使用 ClassFlow 的 Email 與密碼登入，由 Supabase RLS 保護。
+
+平板 761–1366px 採固定導覽欄及每週課表，觸控操作至少 44–48px；手機保留底部導覽。課程視窗採固定外框，內容獨立捲動、操作固定底部，背景更新保留目前表單及課表位置。完成／取消會在重新讀取雲端並核對狀態後顯示成功；讀取失敗時使用「重新確認」只查詢結果，不會重複送出。尚未到預定結束時間的課程會顯示原因；已上完但時間填錯時，請先編輯修正實際日期時間。
 
 - iPhone／iPad：以 Safari 開啟網址，選「分享 → 加入主畫面」。若出現「以網頁 App 開啟」選項，請啟用後加入。
 - Android：以 Chrome 開啟網址，選「安裝應用程式」或「加入主畫面」；支援的瀏覽器也可直接點網站上的「安裝 ClassFlow」。

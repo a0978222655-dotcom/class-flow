@@ -37,7 +37,8 @@ const nav = [
   { href: "/settings/", label: "個人設定", icon: Settings, sub: "偏好設定" },
 ];
 export function Shell({ children }: { children: ReactNode }) {
-  const { ready, user, profile, loading, busy, error, refresh, run } = useApp(),
+  const { ready, user, profile, loading, loaded, busy, error, refresh, run } =
+      useApp(),
     path = usePathname(),
     router = useRouter();
   const [open, setOpen] = useState(false),
@@ -149,7 +150,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <button
               className="icon-btn"
               onClick={() => void refresh()}
-              disabled={loading}
+              disabled={loading || busy}
               aria-label="重新整理雲端資料"
               title="重新整理雲端資料"
             >
@@ -162,19 +163,19 @@ export function Shell({ children }: { children: ReactNode }) {
         </header>
         <main className="content">
           {error && (
-            <div className="error-box" role="alert">
+            <div className="error-box workspace-error" role="alert">
               資料讀取失敗：{error}
               <Button variant="ghost" onClick={() => void refresh()}>
                 重試
               </Button>
             </div>
           )}
-          {loading && !profile && !error ? (
+          {!loaded && !error ? (
             <div className="loading-page">
               <RefreshCw className="spin" />
               正在讀取雲端資料…
             </div>
-          ) : !profile && !error ? (
+          ) : loaded && !profile ? (
             <section className="onboarding panel">
               <span className="eyebrow">LET’S GET STARTED</span>
               <h1>很高興認識你</h1>

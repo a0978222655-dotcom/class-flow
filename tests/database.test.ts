@@ -68,6 +68,124 @@ before(async () => {
 after(async () => {
   await db.close();
 });
+
+test("PostgreSQL：無付款人與學生名單的臨時課程可完成，版本及應收一致持久保存", async () => {
+  await actor(A);
+  const id = randomUUID(),
+    payload = {
+      ...base(),
+      payer_id: null,
+      status: "scheduled",
+      billing: "session",
+      unit_price: 80000,
+    };
+  await call("save_lesson", [id, payload, [], null, true]);
+  await call("save_lesson", [
+    id,
+    { ...payload, status: "completed" },
+    [],
+    1,
+    true,
+  ]);
+  const workspace = (await call("get_workspace", [])).rows[0].result as {
+    data: {
+      lessons: {
+        id: string;
+        status: string;
+        version: number;
+        teacher_due: number;
+        completed_at: string;
+      }[];
+      receivables: {
+        lesson_id: string;
+        amount: number;
+        recognized_on: string;
+      }[];
+    };
+  };
+  const saved = workspace.data.lessons.find((l) => l.id === id)!;
+  assert.equal(saved.status, "completed");
+  assert.equal(saved.version, 2);
+  assert.equal(saved.teacher_due, 80000);
+  assert.equal(
+    new Date(saved.completed_at).toISOString(),
+    payload.ends_at.replace("Z", ".000Z"),
+  );
+  assert.equal(
+    workspace.data.receivables.find((r) => r.lesson_id === id)?.recognized_on,
+    "2026-01-05",
+  );
+  await assert.rejects(
+    call("save_lesson", [id, { ...payload, status: "completed" }, [], 1, true]),
+    /課程已更新/,
+  );
+  const rows = await db.query<{ version: number; amount: number }>(
+    "select l.version,r.amount::float8 from lessons l join receivables r on r.lesson_id=l.id where l.id=$1",
+    [id],
+  );
+  assert.deepEqual(rows.rows[0], { version: 2, amount: 80000 });
+});
+
+test("PostgreSQL：未結束課程拒絕完成且全部回滾，修正實際時間後可完成", async () => {
+  await actor(A);
+  const id = randomUUID(),
+    minute = Math.floor(Date.now() / 60000) * 60000,
+    start = new Date(minute + 86400000).toISOString(),
+    end = new Date(minute + 90000000).toISOString();
+  const payload = {
+    ...base(),
+    starts_at: start,
+    ends_at: end,
+    status: "scheduled",
+  };
+  await call("save_lesson", [id, payload, [], null, true]);
+  const beforeLogs = (
+    await db.query("select id from lesson_change_logs where lesson_id=$1", [id])
+  ).rows.length;
+  await assert.rejects(
+    call("save_lesson", [id, { ...payload, status: "completed" }, [], 1, true]),
+    /尚未結束/,
+  );
+  const saved = (
+    await db.query<{
+      status: string;
+      version: number;
+      recognized_on: string | null;
+    }>(
+      "select l.status,l.version,r.recognized_on from lessons l join receivables r on r.lesson_id=l.id where l.id=$1",
+      [id],
+    )
+  ).rows[0];
+  assert.deepEqual(saved, {
+    status: "scheduled",
+    version: 1,
+    recognized_on: null,
+  });
+  assert.equal(
+    (
+      await db.query("select id from lesson_change_logs where lesson_id=$1", [
+        id,
+      ])
+    ).rows.length,
+    beforeLogs,
+  );
+  await call("save_lesson", [
+    id,
+    { ...base(), status: "completed" },
+    [],
+    1,
+    true,
+  ]);
+  assert.equal(
+    (
+      await db.query<{ status: string }>(
+        "select status from lessons where id=$1",
+        [id],
+      )
+    ).rows[0].status,
+    "completed",
+  );
+});
 test("PostgreSQL：單一快照遵守 RLS，完整返回所有表而非 1000 筆截斷", async () => {
   await db.query(
     "insert into students(name,user_id) select '資料量測試-'||n,$1 from generate_series(1,1001) n",

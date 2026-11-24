@@ -11,6 +11,9 @@
 * {
   box-sizing: border-box;
 }
+html {
+  scrollbar-gutter: stable;
+}
 body {
   margin: 0;
   color: var(--ink);
@@ -133,6 +136,7 @@ label {
   cursor: pointer;
 }
 .btn {
+  position: relative;
   display: inline-flex;
   gap: 8px;
   align-items: center;
@@ -145,6 +149,18 @@ label {
   font-size: 14px;
   white-space: nowrap;
   transition: background 0.15s;
+}
+.button-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.button-spinner {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
 }
 .btn-primary {
   background: var(--blue);
@@ -1218,11 +1234,17 @@ td small {
   border-radius: 16px;
   padding: 0;
   width: min(520px, calc(100vw - 32px));
-  max-height: calc(100dvh - 48px);
+  height: min(860px, calc(100svh - 48px));
+  max-height: calc(100dvh - 32px);
+  overflow: hidden;
   color: var(--ink);
   box-shadow: 0 25px 100px #172b4d2b;
   margin: auto;
   background: white;
+}
+.modal[open] {
+  display: flex;
+  flex-direction: column;
 }
 .modal-wide {
   width: min(790px, calc(100vw - 32px));
@@ -1232,8 +1254,7 @@ td small {
   backdrop-filter: blur(3px);
 }
 .modal > header {
-  position: sticky;
-  top: 0;
+  flex-shrink: 0;
   background: #fff;
   z-index: 2;
   display: flex;
@@ -1245,9 +1266,68 @@ td small {
 .modal h2 {
   font-size: 18px;
   margin: 0;
+  overflow-wrap: anywhere;
 }
 .modal-body {
   padding: 24px;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  overflow-anchor: none;
+}
+.modal-footer {
+  flex-shrink: 0;
+  padding: 0 24px 20px;
+  border-top: 1px solid var(--line);
+  background: #fff;
+}
+.modal-notice,
+.lesson-feedback {
+  font-size: 14px;
+  line-height: 1.6;
+  color: #306b57;
+}
+.modal-notice {
+  flex-shrink: 0;
+  min-height: 54px;
+  max-height: 100px;
+  overflow: auto;
+  padding: 10px 24px;
+  background: #f7f9fc;
+}
+.lesson-feedback {
+  height: 82px;
+  overflow: auto;
+  padding: 10px 0;
+}
+.notice-error {
+  color: #b64343;
+}
+.lesson-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.lesson-actions .btn {
+  width: 100%;
+  min-height: 48px;
+  padding-inline: 8px;
+}
+body:has(dialog[open]) .global-toast {
+  display: none;
+}
+.workspace-error {
+  position: fixed;
+  bottom: 22px;
+  left: calc(var(--sidebar) + 24px);
+  right: 24px;
+  z-index: 35;
+  max-height: 160px;
+  overflow: auto;
+  margin: 0;
+  box-shadow: 0 6px 25px #172b4d20;
 }
 .detail-grid {
   display: grid;
@@ -1426,6 +1506,16 @@ td small {
 }
 .calendar-event strong {
   font-weight: 550;
+}
+.calendar-day-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  line-height: 1.5;
+}
+.calendar-day-heading strong {
+  color: #42516a;
+  font-size: 14px;
 }
 .fc .fc-list-event-title {
   font-size: 13px;
@@ -2055,6 +2145,9 @@ td small {
     gap: 15px;
   }
   .modal {
+    height: calc(
+      100svh - 28px - env(safe-area-inset-top) - env(safe-area-inset-bottom)
+    );
     max-height: calc(100dvh - 28px);
     border-radius: 13px;
     width: calc(100vw - 22px);
@@ -2064,6 +2157,24 @@ td small {
   }
   .modal-body {
     padding: 20px 18px;
+  }
+  .modal-footer {
+    padding: 0 16px 14px;
+  }
+  .modal-notice {
+    padding-inline: 18px;
+  }
+  .lesson-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .lesson-feedback {
+    height: 100px;
+  }
+  .workspace-error {
+    bottom: calc(80px + env(safe-area-inset-bottom));
+    left: 16px;
+    right: 16px;
   }
   .form-actions {
     position: sticky;
@@ -2322,7 +2433,7 @@ td small {
     gap: 10px;
   }
 }
-@media (min-width: 761px) and (max-height: 850px) {
+@media (min-width: 761px) {
   .cloud-note {
     display: none;
   }
@@ -2335,6 +2446,135 @@ td small {
   .sidebar nav > div:nth-child(5),
   .sidebar nav > div:nth-child(7) {
     margin-top: 18px;
+  }
+}
+/* A fixed navigation rail gives tablets consistent space in both orientations. */
+@media (min-width: 761px) and (max-width: 1366px) {
+  .app-layout {
+    --sidebar: 104px;
+  }
+  .sidebar,
+  .sidebar-compact .sidebar {
+    padding: 20px 8px 0;
+  }
+  .sidebar .brand,
+  .sidebar-compact .brand {
+    justify-content: center;
+    padding: 0;
+  }
+  .sidebar .brand-mark {
+    width: 42px;
+    height: 44px;
+  }
+  .sidebar .brand-copy,
+  .sidebar .nav-section,
+  .sidebar .cloud-note,
+  .sidebar .user-copy,
+  .sidebar .sidebar-user > .avatar,
+  .sidebar .nav-link i,
+  .desktop-collapse {
+    display: none;
+  }
+  .sidebar nav {
+    margin-top: 20px;
+  }
+  .sidebar nav > div:nth-child(5),
+  .sidebar nav > div:nth-child(7) {
+    margin-top: 8px;
+  }
+  .sidebar .nav-link {
+    flex-direction: column;
+    justify-content: center;
+    gap: 5px;
+    padding: 10px 4px;
+    min-height: 66px;
+    font-size: 14px;
+    line-height: 1.4;
+    text-align: center;
+  }
+  .sidebar .nav-link span {
+    display: block;
+  }
+  .sidebar-user {
+    justify-content: center;
+    padding: 12px 0;
+  }
+  .sidebar-bottom {
+    padding-top: 12px;
+  }
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    backdrop-filter: blur(10px);
+    height: 76px;
+    flex-shrink: 0;
+  }
+  .content {
+    padding: 28px 24px;
+  }
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 18px;
+  }
+  .card-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .dashboard-grid {
+    grid-template-columns: 1fr;
+  }
+  .dashboard-aside {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+  }
+  .dashboard-aside > .note-card {
+    display: none;
+  }
+  .page-title {
+    flex-wrap: wrap;
+  }
+  .page-title > .actions {
+    margin-left: auto;
+  }
+  .page-title > .actions .btn,
+  .btn {
+    min-height: 48px;
+    font-size: 14px;
+  }
+  .icon-btn {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .toolbar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .toolbar > *,
+  .toolbar input,
+  .toolbar select,
+  .toolbar .search-input {
+    width: 100% !important;
+    max-width: none;
+    min-width: 0;
+  }
+  .toolbar input,
+  .toolbar select {
+    min-height: 48px;
+    font-size: 16px !important;
+  }
+  .calendar-panel {
+    padding: 20px 16px;
+  }
+  .fc .fc-toolbar-title {
+    font-size: 17px;
+  }
+  .fc .fc-button {
+    min-height: 44px;
+    padding: 8px 10px;
+  }
+  .modal-wide {
+    width: min(860px, calc(100vw - 48px));
   }
 }
 @media (prefers-reduced-motion: reduce) {
