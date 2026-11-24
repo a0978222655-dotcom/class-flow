@@ -1,4 +1,4 @@
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page, type CDPSession } from "@playwright/test";
 import { emptyData } from "../../src/lib/types";
 import { today } from "../../src/lib/dates";
 // Isolated browser fixtures. They are never imported by the application or published build.
@@ -121,6 +121,12 @@ interface MockOptions {
   failReadAfterSave?: boolean;
   gate?: Promise<void>;
   noProfile?: boolean;
+  noPayers?: boolean;
+  receivable?: Record<string, unknown>;
+  credit?: number;
+  paymentLostResponse?: boolean;
+  failReadAfterPayment?: boolean;
+  extraLessons?: number;
 }
 async function mock(
   page: Page,
@@ -132,6 +138,37 @@ async function mock(
     Record<string, unknown>[]
   >;
   if (options.lesson) Object.assign(state.lessons[0], options.lesson);
+  for (let i = 1; i <= (options.extraLessons ?? 0); i++) {
+    const first = state.lessons[0];
+    state.lessons.push({
+      ...first,
+      id: crypto.randomUUID(),
+      name: `滑動測試課程 ${i}`,
+      starts_at: new Date(
+        Date.parse(String(first.starts_at)) + i * 1800000,
+      ).toISOString(),
+      ends_at: new Date(
+        Date.parse(String(first.ends_at)) + i * 1800000,
+      ).toISOString(),
+    });
+  }
+  if (options.receivable)
+    Object.assign(state.receivables[0], options.receivable);
+  if (options.lesson && "payer_id" in options.lesson)
+    state.receivables[0].payer_id = options.lesson.payer_id;
+  if (options.noPayers) state.payers = [];
+  if (options.credit)
+    state.payments.push({
+      id: "77777777-7777-4777-8777-777777777777",
+      user_id: uid,
+      payer_id: payer,
+      amount: options.credit,
+      paid_on: day,
+      method: "transfer",
+      notes: "預收測試",
+      proof_path: null,
+      voided_at: null,
+    });
   if (options.noProfile) state.profiles = [];
   const qrPng = await page.evaluate(() => {
     const c = document.createElement("canvas");
@@ -198,6 +235,16 @@ async function mock(
     const rpcName = url.pathname.split("/rpc/")[1];
     if (rpcName === "get_workspace") {
       if (
+        options.failReadAfterPayment &&
+        calls.some((c) =>
+          ["record_payment", "allocate_credit"].includes(c.name),
+        )
+      )
+        return route.fulfill({
+          status: 503,
+          json: { message: "Failed to fetch" },
+        });
+      if (
         options.failReadAfterSave &&
         calls.some((c) => c.name === "save_lesson")
       )
@@ -242,6 +289,11 @@ async function mock(
             created_at: new Date().toISOString(),
             after_data: args.p_data,
           });
+          const r = state.receivables.find((r) => r.lesson_id === args.p_id);
+          if (r) {
+            r.payer_id = current.payer_id;
+            r.recognized_on = current.status === "completed" ? day : null;
+          }
         }
         if (options.lostResponse)
           return route.fulfill({
@@ -249,9 +301,62 @@ async function mock(
             json: { message: "Failed to fetch" },
           });
       }
+      if (
+        rpcName === "record_payment" &&
+        !state.payments.some((p) => p.id === args.p_id)
+      ) {
+        state.payments.push({
+          id: args.p_id,
+          user_id: uid,
+          payer_id: args.p_payer_id,
+          amount: args.p_amount,
+          paid_on: args.p_paid_on,
+          method: args.p_method,
+          notes: args.p_notes,
+          proof_path: args.p_proof_path,
+          voided_at: null,
+        });
+        for (const a of args.p_allocations)
+          state.payment_allocations.push({
+            id: crypto.randomUUID(),
+            payment_id: args.p_id,
+            ...a,
+            allocated_on: args.p_paid_on,
+          });
+      }
+      if (rpcName === "allocate_credit")
+        for (const a of args.p_allocations)
+          state.payment_allocations.push({
+            id: crypto.randomUUID(),
+            payment_id: args.p_payment_id,
+            ...a,
+            allocated_on: day,
+          });
+      if (
+        options.paymentLostResponse &&
+        ["record_payment", "allocate_credit"].includes(rpcName)
+      )
+        return route.fulfill({
+          status: 503,
+          json: { message: "Failed to fetch" },
+        });
       return route.fulfill({ json: args.p_id ?? args.p_request_id ?? null });
     }
     const table = url.pathname.split("/rest/v1/")[1];
+    if (request.method() === "POST" && table === "payers") {
+      const record = request.postDataJSON();
+      calls.push({ name: "table:payers", args: record });
+      const existing = state.payers.find((p) => p.id === record.id);
+      if (existing) Object.assign(existing, record);
+      else
+        state.payers.push({
+          contact: "",
+          notes: "",
+          archived: false,
+          ...record,
+        });
+      return route.fulfill({ json: null, status: 201 });
+    }
     if (request.method() !== "GET")
       return route.fulfill({ json: null, status: 201 });
     if (table === "profiles") return route.fulfill({ json: state.profiles[0] });
@@ -628,3 +733,334 @@ test("初次設定期間背景更新不會重設輸入內容", async ({ page }) 
   await reads;
   await expect(page.getByLabel("你的姓名 *")).toHaveValue("保留中的姓名");
 });
+
+const futureLesson = () => {
+  const minute = Math.floor(Date.now() / 60000) * 60000;
+  return {
+    status: "scheduled",
+    completed_at: null,
+    starts_at: new Date(minute + 86400000).toISOString(),
+    ends_at: new Date(minute + 90000000).toISOString(),
+    teacher_due: 80000,
+    gross: 80000,
+  };
+};
+test("平板未指定付款人：可從未開始課程選擇付款人並預收，餘額保留且重新載入不遺失", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 820, height: 1180 });
+  const calls = await mock(page, true, {
+    lesson: { ...futureLesson(), payer_id: null },
+    receivable: { amount: 80000, recognized_on: null },
+  });
+  await openLesson(page);
+  await expect(
+    page.getByRole("button", { name: "登記收款", exact: true }),
+  ).toBeEnabled();
+  await page.getByRole("button", { name: "登記收款", exact: true }).click();
+  await page.getByLabel("這堂課的付款人 *").selectOption(payer);
+  await page.getByRole("button", { name: "儲存付款人並繼續" }).click();
+  await expect(
+    page.getByRole("heading", { name: "登記一筆收款" }),
+  ).toBeVisible();
+  await expect(
+    page.getByRole("combobox", { name: "付款人 *", exact: true }),
+  ).toHaveValue(payer);
+  await expect(page.getByLabel("測試肌力課分配金額")).toHaveValue("800.00");
+  await page.getByLabel("實際收到金額").fill("3200");
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "確認登記收款" }).click();
+  await expect(page.getByRole("dialog")).toHaveAccessibleName("測試肌力課");
+  await expect(
+    page.locator(".detail-summary").getByText("$800", { exact: true }),
+  ).toHaveCount(2);
+  await expect(
+    page.getByRole("button", { name: "標記完成", exact: true }),
+  ).toBeEnabled();
+  const saved = calls.find((c) => c.name === "record_payment")!;
+  expect(saved.args.p_amount).toBe(320000);
+  expect(saved.args.p_allocations).toEqual([
+    { receivable_id: receivable, amount: 80000 },
+  ]);
+  expect(
+    calls.find((c) => c.name === "save_lesson")?.args.p_data,
+  ).toMatchObject({ payer_id: payer, status: "scheduled" });
+  await page.reload();
+  await page.getByRole("button", { name: "歷史清單", exact: true }).click();
+  await page.getByRole("button", { name: "測試肌力課", exact: true }).click();
+  await expect(
+    page.locator(".detail-summary").getByText("$800", { exact: true }),
+  ).toHaveCount(2);
+  await page.screenshot({ path: ".qa/prepayment-tablet.png" });
+});
+test("手機可新增付款人、先存整筆預收，再從課程分配而不新增第二筆收款", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const calls = await mock(page, true, {
+    lesson: { ...futureLesson(), payer_id: null },
+    receivable: { amount: 80000, recognized_on: null },
+    noPayers: true,
+  });
+  await openLesson(page);
+  await page.getByRole("button", { name: "登記收款", exact: true }).click();
+  await page.getByLabel("新付款人名稱 *").fill("測試家長付款人");
+  await page.getByRole("button", { name: "儲存付款人並繼續" }).click();
+  await page.getByLabel("實際收到金額").fill("3200");
+  await page
+    .getByRole("button", { name: "全部保留為預收款，稍後分配" })
+    .click();
+  await expect(page.getByLabel("測試肌力課分配金額")).toHaveValue("");
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "確認登記收款" }).click();
+  await expect(page.getByRole("dialog")).toHaveAccessibleName("測試肌力課");
+  await page.getByRole("button", { name: "登記收款", exact: true }).click();
+  const payment = calls.find((c) => c.name === "record_payment")!;
+  expect(payment.args.p_allocations).toEqual([]);
+  expect(calls.filter((c) => c.name === "table:payers")).toHaveLength(1);
+  await page.getByLabel("款項來源").selectOption(String(payment.args.p_id));
+  await expect(page.getByLabel("測試肌力課分配金額")).toHaveValue("800.00");
+  await noOverflow(page);
+  await page.screenshot({ path: ".qa/prepayment-phone.png" });
+  await page.getByRole("button", { name: "確認分配", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveAccessibleName("測試肌力課");
+  expect(calls.filter((c) => c.name === "record_payment")).toHaveLength(1);
+  expect(calls.filter((c) => c.name === "allocate_credit")).toHaveLength(1);
+  await expect(
+    page.locator(".detail-summary").getByText("$800", { exact: true }),
+  ).toHaveCount(2);
+});
+test("既有預收款可分配到未開始課程，回應遺失以已儲存結果確認", async ({
+  page,
+}) => {
+  const calls = await mock(page, true, {
+    lesson: futureLesson(),
+    receivable: { amount: 80000, recognized_on: null },
+    credit: 320000,
+    paymentLostResponse: true,
+  });
+  await openLesson(page);
+  await page.getByRole("button", { name: "登記收款", exact: true }).click();
+  await page
+    .getByLabel("款項來源")
+    .selectOption("77777777-7777-4777-8777-777777777777");
+  await expect(page.getByLabel("可分配預收款")).toHaveValue("3200.00");
+  await page.getByRole("button", { name: "確認分配", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveAccessibleName("測試肌力課");
+  expect(calls.filter((c) => c.name === "record_payment")).toHaveLength(0);
+  expect(calls.filter((c) => c.name === "allocate_credit")).toHaveLength(1);
+  await expect(
+    page.locator(".detail-summary").getByText("$800", { exact: true }),
+  ).toHaveCount(2);
+  await page.getByRole("button", { name: "登記收款", exact: true }).click();
+  await expect(
+    page.getByLabel("款項來源").locator("option").last(),
+  ).toContainText("$2,400");
+});
+test("付款人綁定失敗會顯示原因，不會先寫入收款", async ({ page }) => {
+  const calls = await mock(page, true, {
+    lesson: { ...futureLesson(), payer_id: null },
+    receivable: { amount: 80000, recognized_on: null },
+    saveError: "課程已更新或無存取權，請重新載入",
+  });
+  await openLesson(page);
+  await page.getByRole("button", { name: "登記收款", exact: true }).click();
+  await page.getByLabel("這堂課的付款人 *").selectOption(payer);
+  await page.getByRole("button", { name: "儲存付款人並繼續" }).click();
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
+    "課程已更新",
+  );
+  expect(
+    calls.filter((c) => ["record_payment", "allocate_credit"].includes(c.name)),
+  ).toHaveLength(0);
+});
+test("預收款儲存後讀取失敗，只重新確認而不重送付款", async ({ page }) => {
+  const options: MockOptions = {
+    lesson: futureLesson(),
+    receivable: { amount: 80000, recognized_on: null },
+    failReadAfterPayment: true,
+  };
+  const calls = await mock(page, true, options);
+  await openLesson(page);
+  await page.getByRole("button", { name: "登記收款", exact: true }).click();
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "確認登記收款" }).click();
+  await expect(
+    page.getByRole("button", { name: "重新確認", exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "重新確認", exact: true }).click();
+  await expect(page.locator(".modal-body .error-box")).toContainText(
+    "暫時無法確認收款結果",
+  );
+  options.failReadAfterPayment = false;
+  await page.getByRole("button", { name: "重新確認", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveAccessibleName("測試肌力課");
+  expect(calls.filter((c) => c.name === "record_payment")).toHaveLength(1);
+});
+
+test("行事曆有課、無課、切換月份與視圖時維持固定尺寸", async ({ page }) => {
+  await mock(page, true, { extraLessons: 24 });
+  for (const size of [
+    { width: 390, height: 844 },
+    { width: 820, height: 1180 },
+    { width: 1024, height: 768 },
+  ]) {
+    await page.setViewportSize(size);
+    await page.goto("/calendar/");
+    await expect(page.locator(".fc-event").first()).toBeVisible();
+    const calendar = page.locator(".calendar-panel");
+    const height = (await calendar.boundingBox())!.height;
+    await page
+      .getByLabel("搜尋課程", { exact: true })
+      .fill("完全沒有符合的課程");
+    await expect(page.locator(".fc-event")).toHaveCount(0);
+    expect(
+      Math.abs((await calendar.boundingBox())!.height - height),
+    ).toBeLessThan(1);
+    await page.locator(".fc-dayGridMonth-button").click();
+    const monthHeight = (await calendar.boundingBox())!.height;
+    const cellHeight = (await page
+      .locator(".fc-daygrid-day")
+      .first()
+      .boundingBox())!.height;
+    await page.locator(".fc-next-button").click();
+    expect(
+      Math.abs((await calendar.boundingBox())!.height - monthHeight),
+    ).toBeLessThan(1);
+    await page.getByLabel("搜尋課程", { exact: true }).fill("");
+    await page.locator(".fc-prev-button").click();
+    await expect
+      .poll(
+        async () =>
+          (await page.locator(".fc-event").count()) +
+          (await page.locator(".fc-daygrid-more-link").count()),
+      )
+      .toBeGreaterThan(0);
+    expect(
+      Math.abs((await calendar.boundingBox())!.height - monthHeight),
+    ).toBeLessThan(1);
+    expect(
+      Math.abs(
+        (await page.locator(".fc-daygrid-day").first().boundingBox())!.height -
+          cellHeight,
+      ),
+    ).toBeLessThan(1);
+  }
+});
+
+test("手機觸控可捲動課表與頁面，課程視窗只捲內容，關閉後恢復原位置", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+  });
+  const page = await context.newPage();
+  await mock(page, true, { extraLessons: 24 });
+  const cdp = await context.newCDPSession(page);
+  await page.goto("/calendar/");
+  await expect(page.locator(".fc-listWeek-view")).toBeVisible();
+  await page.locator(".fc").scrollIntoViewIfNeeded();
+  const scroller = page.locator(".fc-scroller").last();
+  const box = await scroller.boundingBox();
+  const startY = await scroller.evaluate((n) => n.scrollTop);
+  await swipeUp(
+    page,
+    cdp,
+    Math.round(box!.x + box!.width / 2),
+    Math.min(650, Math.round(box!.y + box!.height / 2)),
+    225,
+  );
+  await expect
+    .poll(() => scroller.evaluate((n) => n.scrollTop))
+    .toBeGreaterThan(startY + 50);
+  await scroller.evaluate((n) => {
+    n.scrollTop = n.scrollHeight;
+  });
+  const edgeY = await page.evaluate(() => window.scrollY);
+  const edgeBox = (await scroller.boundingBox())!;
+  await swipeUp(
+    page,
+    cdp,
+    Math.round(edgeBox.x + edgeBox.width / 2),
+    Math.min(650, Math.round(edgeBox.y + edgeBox.height / 2)),
+    200,
+  );
+  await expect
+    .poll(() => page.evaluate(() => window.scrollY))
+    .toBeGreaterThan(edgeY + 20);
+  await page.getByLabel("搜尋課程", { exact: true }).fill("不存在的課程");
+  await page.evaluate(() => window.scrollTo(0, 0));
+  const emptyBox = (await page.locator(".fc-list-empty").boundingBox())!;
+  await swipeUp(
+    page,
+    cdp,
+    Math.round(emptyBox.x + emptyBox.width / 2),
+    Math.min(650, Math.round(emptyBox.y + 50)),
+    220,
+  );
+  await expect
+    .poll(() => page.evaluate(() => window.scrollY))
+    .toBeGreaterThan(20);
+  await page.getByLabel("搜尋課程", { exact: true }).fill("");
+  await page.getByRole("button", { name: "歷史清單", exact: true }).click();
+  const lessonButton = page.getByRole("button", {
+    name: "測試肌力課",
+    exact: true,
+  });
+  await lessonButton.scrollIntoViewIfNeeded();
+  const originalY = await page.evaluate(() => window.scrollY);
+  const originalMain = await page.locator(".app-main").boundingBox();
+  await lessonButton.click();
+  expect(await page.locator(".app-main").boundingBox()).toEqual(originalMain);
+  const backgroundY = await page.evaluate(() => window.scrollY);
+  const body = page.locator(".modal-body");
+  await body.evaluate((n) => {
+    n.scrollTop = 0;
+  });
+  const modalBox = (await body.boundingBox())!;
+  await swipeUp(
+    page,
+    cdp,
+    Math.round(modalBox.x + modalBox.width / 2),
+    Math.round(modalBox.y + modalBox.height * 0.8),
+    220,
+  );
+  await expect
+    .poll(() => body.evaluate((n) => n.scrollTop))
+    .toBeGreaterThan(40);
+  expect(await page.evaluate(() => window.scrollY)).toBe(backgroundY);
+  await page.getByRole("button", { name: "編輯／改期", exact: true }).click();
+  await page.getByRole("button", { name: "關閉", exact: true }).click();
+  await page.getByRole("button", { name: "關閉視窗", exact: true }).click();
+  expect(await page.evaluate(() => document.body.style.overflow)).not.toBe(
+    "hidden",
+  );
+  expect(await page.evaluate(() => window.scrollY)).toBe(originalY);
+  await context.close();
+});
+
+async function swipeUp(
+  page: Page,
+  cdp: CDPSession,
+  x: number,
+  y: number,
+  distance: number,
+) {
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchStart",
+    touchPoints: [{ x, y, id: 1 }],
+  });
+  for (let i = 1; i <= 15; i++) {
+    await cdp.send("Input.dispatchTouchEvent", {
+      type: "touchMove",
+      touchPoints: [{ x, y: y - (distance * i) / 15, id: 1 }],
+    });
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+  }
+  await cdp.send("Input.dispatchTouchEvent", {
+    type: "touchEnd",
+    touchPoints: [],
+  });
+}

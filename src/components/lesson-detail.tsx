@@ -13,8 +13,8 @@ import {
 import type { Lesson } from "@/lib/types";
 import { dateLabel, timeLabel } from "@/lib/dates";
 import { useClock } from "@/lib/hooks";
-import { lessonPaid } from "@/lib/finance";
-import { money } from "@/lib/money";
+import { lessonPaid, paymentCredit } from "@/lib/finance";
+import { money, sum } from "@/lib/money";
 import { useApp, rpc } from "./provider";
 import { Modal, Button, Badge, billingLabels, statusLabels } from "./ui";
 import { LessonForm } from "./lesson-form";
@@ -43,6 +43,13 @@ export function LessonDetail({
       (a) => a.lesson_id === lesson.id && !a.archived,
     ),
     paid = lessonPaid(data, lesson);
+  const availableCredit = lesson.payer_id
+    ? sum(
+        data.payments
+          .filter((p) => p.payer_id === lesson.payer_id)
+          .map((p) => paymentCredit(data, p.id)),
+      )
+    : 0;
   const status = async (next: string) => {
     if (busy || checking || pending) return;
     if (next === "completed" && Date.parse(lesson.ends_at) > Date.now()) {
@@ -186,7 +193,7 @@ export function LessonDetail({
             )}
             <Button
               variant="secondary"
-              disabled={busy || checking || !!pending || !lesson.payer_id}
+              disabled={busy || checking || !!pending}
               onClick={() => setMode("payment")}
             >
               <Wallet size={15} />
@@ -254,6 +261,17 @@ export function LessonDetail({
                 : "未收款"}
         </Badge>
       </div>
+      {!lesson.payer_id && (
+        <p className="info-box">
+          尚未指定付款人。點「登記收款」即可選擇或新增付款人；課程開始前也能預收。
+        </p>
+      )}
+      {availableCredit > 0 && paid < lesson.teacher_due && (
+        <p className="info-box">
+          此付款人尚有 {money(availableCredit)}{" "}
+          預收款未分配。點「登記收款」，在「款項來源」選擇既有預收款，即可分配到這堂課並更新已收金額。
+        </p>
+      )}
       <div className="detail-grid">
         {[
           ["上課日期", dateLabel(lesson.starts_at)],

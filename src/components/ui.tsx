@@ -1,9 +1,22 @@
 "use client";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useId, useRef, type ReactNode } from "react";
 import { X, LoaderCircle, CalendarDays, Plus } from "lucide-react";
 import { useNotice } from "./provider";
 let scrollLocks = 0;
 let previousOverflow = "";
+let pagePosition: {
+  x: number;
+  y: number;
+  position: string;
+  top: string;
+  left: string;
+  right: string;
+  width: string;
+} | null = null;
+const sizeFrozenPage = () => {
+  if (pagePosition)
+    document.body.style.width = `${document.documentElement.clientWidth}px`;
+};
 export function Button({
   children,
   busy,
@@ -62,20 +75,49 @@ export function Modal({
   footer?: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   const notice = useNotice();
   useEffect(() => {
     const node = ref.current;
-    if (scrollLocks++ === 0) previousOverflow = document.body.style.overflow;
+    if (scrollLocks++ === 0) {
+      const style = document.body.style;
+      previousOverflow = style.overflow;
+      pagePosition = {
+        x: window.scrollX,
+        y: window.scrollY,
+        position: style.position,
+        top: style.top,
+        left: style.left,
+        right: style.right,
+        width: style.width,
+      };
+      // Safari requires freezing the page itself while the dialog body scrolls.
+      style.position = "fixed";
+      style.top = `-${pagePosition.y}px`;
+      style.left = "0";
+      style.right = "0";
+      sizeFrozenPage();
+      window.addEventListener("resize", sizeFrozenPage);
+    }
     document.body.style.overflow = "hidden";
     node?.showModal();
     return () => {
       node?.close();
-      if (--scrollLocks === 0) document.body.style.overflow = previousOverflow;
+      if (--scrollLocks === 0 && pagePosition) {
+        const { x, y, ...styles } = pagePosition;
+        Object.assign(document.body.style, styles, {
+          overflow: previousOverflow,
+        });
+        window.scrollTo(x, y);
+        pagePosition = null;
+        window.removeEventListener("resize", sizeFrozenPage);
+      }
     };
   }, []);
   return (
     <dialog
       ref={ref}
+      aria-labelledby={titleId}
       className={`modal ${wide ? "modal-wide" : ""}`}
       onCancel={onClose}
       onClick={(e) => {
@@ -83,7 +125,7 @@ export function Modal({
       }}
     >
       <header>
-        <h2>{title}</h2>
+        <h2 id={titleId}>{title}</h2>
         <button
           type="button"
           className="icon-btn"

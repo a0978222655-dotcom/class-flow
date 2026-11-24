@@ -135,6 +135,15 @@ textarea::placeholder {
 label {
   cursor: pointer;
 }
+fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.payment-source {
+  margin-bottom: 20px;
+}
 .btn {
   position: relative;
   display: inline-flex;
@@ -1276,6 +1285,8 @@ td small {
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
   overflow-anchor: none;
+  touch-action: pan-y pinch-zoom;
+  -webkit-overflow-scrolling: touch;
 }
 .modal-footer {
   flex-shrink: 0;
@@ -1444,6 +1455,46 @@ body:has(dialog[open]) .global-toast {
 .calendar-panel {
   padding: 23px;
 }
+.calendar-viewport {
+  --calendar-height: 740px;
+  height: var(--calendar-height);
+  min-height: var(--calendar-height);
+  max-height: var(--calendar-height);
+  min-width: 0;
+  overflow: hidden;
+  overflow-anchor: none;
+}
+.calendar-viewport .fc {
+  height: 100%;
+  min-height: 0;
+  touch-action: pan-y pinch-zoom;
+}
+.calendar-viewport .fc-view-harness {
+  min-height: 0;
+}
+.calendar-viewport .fc-daygrid-day-frame {
+  min-height: 0;
+}
+.calendar-viewport .fc-scroller {
+  -webkit-overflow-scrolling: touch;
+  touch-action: pan-y pinch-zoom;
+  overscroll-behavior-y: auto;
+}
+@media (min-width: 761px) and (max-width: 1366px) {
+  .calendar-viewport {
+    --calendar-height: 680px;
+  }
+}
+@media (min-width: 761px) and (max-width: 1366px) and (orientation: landscape) {
+  .calendar-viewport {
+    --calendar-height: 560px;
+  }
+}
+@media (max-width: 760px) {
+  .calendar-viewport {
+    --calendar-height: 480px;
+  }
+}
 .fc {
   font-size: 13px;
   --fc-border-color: #edf1f7;
@@ -1480,7 +1531,7 @@ body:has(dialog[open]) .global-toast {
   font-size: 12px;
 }
 .fc .fc-daygrid-day-frame {
-  min-height: 110px;
+  min-height: 0;
 }
 .fc .fc-event {
   border: 0;
@@ -2198,7 +2249,7 @@ body:has(dialog[open]) .global-toast {
     padding: 8px;
   }
   .fc .fc-daygrid-day-frame {
-    min-height: 80px;
+    min-height: 0;
   }
   .fc .fc-daygrid-day-number {
     padding: 8px;

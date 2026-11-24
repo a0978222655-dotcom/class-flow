@@ -179,96 +179,104 @@ export function CalendarPage() {
         </div>
       ) : (
         <div className="panel calendar-panel">
-          {small !== null && (
-            <FullCalendar
-              plugins={[
-                dayGridPlugin,
-                timeGridPlugin,
-                interactionPlugin,
-                listPlugin,
-                luxonPlugin,
-              ]}
-              initialView={
-                small ? "listWeek" : tablet ? "timeGridWeek" : "dayGridMonth"
-              }
-              locale={zhTwLocale}
-              timeZone="Asia/Taipei"
-              headerToolbar={{
-                left: "prev,next today",
-                center: "title",
-                right: small
-                  ? "listWeek,dayGridMonth"
-                  : "dayGridMonth,timeGridWeek,timeGridDay",
-              }}
-              buttonText={{
-                today: "今天",
-                month: "月",
-                week: "週",
-                day: "日",
-                list: "課表",
-              }}
-              height="clamp(460px, calc(100svh - 320px), 820px)"
-              firstDay={1}
-              dayHeaderContent={(info) =>
-                info.view.type === "dayGridMonth" ? (
-                  info.text
-                ) : (
-                  <span className="calendar-day-heading">
-                    <span>
-                      {new Intl.DateTimeFormat("zh-TW", {
-                        timeZone: "Asia/Taipei",
-                        weekday: "short",
-                      }).format(info.date)}
+          <div className="calendar-viewport">
+            {small !== null && (
+              <FullCalendar
+                plugins={[
+                  dayGridPlugin,
+                  timeGridPlugin,
+                  interactionPlugin,
+                  listPlugin,
+                  luxonPlugin,
+                ]}
+                initialView={
+                  small ? "listWeek" : tablet ? "timeGridWeek" : "dayGridMonth"
+                }
+                locale={zhTwLocale}
+                timeZone="Asia/Taipei"
+                headerToolbar={{
+                  left: "prev,next today",
+                  center: "title",
+                  right: small
+                    ? "listWeek,dayGridMonth"
+                    : "dayGridMonth,timeGridWeek,timeGridDay",
+                }}
+                buttonText={{
+                  today: "今天",
+                  month: "月",
+                  week: "週",
+                  day: "日",
+                  list: "課表",
+                }}
+                height="100%"
+                fixedWeekCount
+                expandRows
+                editable={false}
+                selectable={false}
+                dragScroll={false}
+                longPressDelay={1000}
+                firstDay={1}
+                dayHeaderContent={(info) =>
+                  info.view.type === "dayGridMonth" ? (
+                    info.text
+                  ) : (
+                    <span className="calendar-day-heading">
+                      <span>
+                        {new Intl.DateTimeFormat("zh-TW", {
+                          timeZone: "Asia/Taipei",
+                          weekday: "short",
+                        }).format(info.date)}
+                      </span>
+                      <strong>
+                        {new Intl.DateTimeFormat("zh-TW", {
+                          timeZone: "Asia/Taipei",
+                          month: "numeric",
+                          day: "numeric",
+                        }).format(info.date)}
+                      </strong>
                     </span>
-                    <strong>
-                      {new Intl.DateTimeFormat("zh-TW", {
-                        timeZone: "Asia/Taipei",
-                        month: "numeric",
-                        day: "numeric",
-                      }).format(info.date)}
-                    </strong>
-                  </span>
-                )
-              }
-              allDaySlot={false}
-              slotMinTime="06:00:00"
-              slotMaxTime="23:00:00"
-              nowIndicator
-              dayMaxEvents={3}
-              events={lessons.map((l) => ({
-                id: l.id,
-                title: l.name,
-                start: toLocalInput(l.starts_at),
-                end: toLocalInput(l.ends_at),
-                backgroundColor:
-                  l.status === "cancelled"
-                    ? "#a7b1c2"
-                    : (data.venues.find((v) => v.id === l.venue_id)?.color ??
-                      "#3478f6"),
-                extendedProps: {
-                  venue:
-                    data.venues.find((v) => v.id === l.venue_id)?.name ?? "",
-                  status: statusLabels[l.status],
-                },
-              }))}
-              dateClick={(info) => setCreating(info.dateStr.slice(0, 16))}
-              eventClick={(info) =>
-                setDetail(
-                  data.lessons.find((l) => l.id === info.event.id) ?? null,
-                )
-              }
-              eventContent={(info) => (
-                <div className="calendar-event">
-                  <span>{info.timeText}</span>
-                  <strong>{info.event.title}</strong>
-                  <span>
-                    {info.event.extendedProps.venue} ·{" "}
-                    {info.event.extendedProps.status}
-                  </span>
-                </div>
-              )}
-            />
-          )}
+                  )
+                }
+                allDaySlot={false}
+                slotMinTime="06:00:00"
+                slotMaxTime="23:00:00"
+                nowIndicator
+                dayMaxEventRows
+                events={lessons.map((l) => ({
+                  id: l.id,
+                  title: l.name,
+                  start: toLocalInput(l.starts_at),
+                  end: toLocalInput(l.ends_at),
+                  backgroundColor:
+                    l.status === "cancelled"
+                      ? "#a7b1c2"
+                      : (data.venues.find((v) => v.id === l.venue_id)?.color ??
+                        "#3478f6"),
+                  extendedProps: {
+                    venue:
+                      data.venues.find((v) => v.id === l.venue_id)?.name ?? "",
+                    status: statusLabels[l.status],
+                  },
+                }))}
+                dateClick={(info) => setCreating(info.dateStr.slice(0, 16))}
+                eventClick={(info) =>
+                  setDetail(
+                    data.lessons.find((l) => l.id === info.event.id) ?? null,
+                  )
+                }
+                eventContent={(info) => (
+                  <div className="calendar-event">
+                    <span>{info.timeText}</span>
+                    <strong>{info.event.title}</strong>
+                    <span>
+                      {info.event.extendedProps.venue} ·{" "}
+                      {info.event.extendedProps.status}
+                    </span>
+                  </div>
+                )}
+              />
+            )}
+          </div>
           <div className="calendar-legend">
             {[
               { color: "#3478f6", name: "社區" },

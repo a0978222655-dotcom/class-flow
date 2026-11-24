@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { PGlite } from "@electric-sql/pglite";
+import { report, lessonPaid, paymentCredit } from "../src/lib/finance";
+import { emptyData, type DataSet } from "../src/lib/types";
+import { today } from "../src/lib/dates";
 const db = new PGlite();
 const A = randomUUID(),
   B = randomUUID(),
@@ -67,6 +70,178 @@ before(async () => {
 });
 after(async () => {
   await db.close();
+});
+
+test("PostgreSQL：未開始課程補付款人後可預收，超額留作預收，完成不再新增實收", async () => {
+  await actor(A);
+  const id = randomUUID(),
+    payment = randomUUID(),
+    minute = Math.floor(Date.now() / 60000) * 60000;
+  const payload = {
+    ...base(),
+    payer_id: null,
+    status: "scheduled",
+    billing: "hourly",
+    starts_at: new Date(minute + 86400000).toISOString(),
+    ends_at: new Date(minute + 90000000).toISOString(),
+  };
+  await call("save_lesson", [id, payload, [], null, true]);
+  await call("save_lesson", [id, { ...payload, payer_id: payer }, [], 1, true]);
+  const r = (
+    await db.query<{ id: string; payer_id: string; recognized_on: null }>(
+      "select id,payer_id,recognized_on from receivables where lesson_id=$1",
+      [id],
+    )
+  ).rows[0];
+  assert.equal(r.payer_id, payer);
+  assert.equal(r.recognized_on, null);
+  const args = [
+    payment,
+    payer,
+    320000,
+    today(),
+    "transfer",
+    "預收四堂",
+    null,
+    [{ receivable_id: r.id, amount: 80000 }],
+  ];
+  await call("record_payment", args);
+  await call("record_payment", args);
+  const snapshot = async () => {
+    const d = (
+      (await call("get_workspace", [])).rows[0].result as { data: DataSet }
+    ).data;
+    return {
+      ...emptyData,
+      lessons: d.lessons.filter((l) => l.id === id),
+      receivables: d.receivables.filter((x) => x.lesson_id === id),
+      payments: d.payments.filter((p) => p.id === payment),
+      payment_allocations: d.payment_allocations.filter(
+        (a) => a.payment_id === payment,
+      ),
+    };
+  };
+  const before = await snapshot();
+  assert.equal(before.payments.length, 1);
+  assert.equal(before.payment_allocations.length, 1);
+  assert.equal(lessonPaid(before, before.lessons[0]), 80000);
+  assert.equal(paymentCredit(before, payment), 240000);
+  const totals = report(before, "2026-01-01", today());
+  assert.equal(totals.earned, 0);
+  assert.equal(totals.receipts, 320000);
+  assert.equal(totals.advances, 320000);
+  assert.equal(totals.count, 0);
+  await call("save_lesson", [
+    id,
+    {
+      ...payload,
+      payer_id: payer,
+      starts_at: "2026-01-05T06:00:00Z",
+      ends_at: "2026-01-05T07:00:00Z",
+      status: "completed",
+    },
+    [],
+    2,
+    true,
+  ]);
+  const after = await snapshot(),
+    completed = report(after, "2026-01-01", today());
+  assert.equal(after.payments.length, 1);
+  assert.equal(completed.receipts, 320000);
+  assert.equal(completed.earned, 80000);
+  assert.equal(completed.advances, 240000);
+  assert.equal(completed.count, 1);
+});
+
+test("PostgreSQL：既有預收款分配未開始課程，不新增付款，超額與錯付款人全部回滾", async () => {
+  await actor(A);
+  const payment = randomUUID(),
+    minute = Math.floor(Date.now() / 60000) * 60000;
+  const payload = {
+    ...base(),
+    status: "scheduled",
+    billing: "session",
+    starts_at: new Date(minute + 86400000).toISOString(),
+    ends_at: new Date(minute + 90000000).toISOString(),
+  };
+  const ids = [randomUUID(), randomUUID()];
+  for (const id of ids)
+    await call("save_lesson", [id, payload, [], null, true]);
+  const rows = (
+    await db.query<{ id: string }>(
+      "select id from receivables where lesson_id=any($1::uuid[]) order by id",
+      [ids],
+    )
+  ).rows;
+  await call("record_payment", [
+    payment,
+    payer,
+    320000,
+    today(),
+    "transfer",
+    "整筆預收",
+    null,
+    [],
+  ]);
+  await call("allocate_credit", [
+    payment,
+    rows.map((r) => ({ receivable_id: r.id, amount: 80000 })),
+  ]);
+  await assert.rejects(
+    call("allocate_credit", [
+      payment,
+      [{ receivable_id: rows[0].id, amount: 1 }],
+    ]),
+    /超過未收金額/,
+  );
+  const otherPayer = randomUUID(),
+    otherLesson = randomUUID();
+  await db.query(
+    "insert into payers(id,name,kind) values($1,'不同付款人','person')",
+    [otherPayer],
+  );
+  await call("save_lesson", [
+    otherLesson,
+    { ...payload, payer_id: otherPayer },
+    [],
+    null,
+    true,
+  ]);
+  const other = (
+    await db.query<{ id: string }>(
+      "select id from receivables where lesson_id=$1",
+      [otherLesson],
+    )
+  ).rows[0];
+  await assert.rejects(
+    call("allocate_credit", [
+      payment,
+      [{ receivable_id: other.id, amount: 80000 }],
+    ]),
+    /預收款不足或分配超過未收金額/,
+  );
+  assert.equal(
+    (await db.query("select id from payments where id=$1", [payment])).rows
+      .length,
+    1,
+  );
+  assert.equal(
+    (
+      await db.query("select id from payment_allocations where payment_id=$1", [
+        payment,
+      ])
+    ).rows.length,
+    2,
+  );
+  assert.equal(
+    (
+      await db.query<{ amount: number }>(
+        "select sum(amount)::float8 amount from payment_allocations where payment_id=$1",
+        [payment],
+      )
+    ).rows[0].amount,
+    160000,
+  );
 });
 
 test("PostgreSQL：無付款人與學生名單的臨時課程可完成，版本及應收一致持久保存", async () => {
