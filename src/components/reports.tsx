@@ -1,14 +1,15 @@
 "use client";
 import { useState } from "react";
 import { Plus, Download, Wallet, Clock3 } from "lucide-react";
-import type { Expense } from "@/lib/types";
+import type { DataSet, Expense, Lesson } from "@/lib/types";
 import { report, csv, download } from "@/lib/finance";
-import { cents, decimal, money } from "@/lib/money";
+import { cents, decimal, money, sum } from "@/lib/money";
 import { localDate, rangeFor, today } from "@/lib/dates";
 import { useApp, rpc } from "./provider";
 import { Button, Field, Modal, PageTitle, Metric, Empty, Badge } from "./ui";
 import { CashChart, DistributionChart } from "./charts";
-import { VoidDialog } from "./payments";
+import { PaymentRecordDetail, VoidDialog } from "./payments";
+import { LessonDetail } from "./lesson-detail";
 import {
   cashReport,
   cashDistribution,
@@ -142,6 +143,87 @@ export function ExpenseForm({
     </Modal>
   );
 }
+export type FinancialDetailKind = "receipts" | "unpaid" | "costs";
+export function FinancialDrilldown({ kind, from, to, venue = "", prefix, onClose }: {
+  kind: FinancialDetailKind; from: string; to: string; venue?: string;
+  prefix: "本月" | "期間"; onClose: () => void;
+}) {
+  const { data } = useApp();
+  const [selected, setSelected] = useState<{ kind: "lesson" | "payment" | "expense"; id: string } | null>(null);
+  const [expenseAction, setExpenseAction] = useState<"edit" | "void" | null>(null);
+  const back = () => { setSelected(null); setExpenseAction(null); };
+  const lesson = data.lessons.find((l) => l.id === selected?.id);
+  const expense = data.expenses.find((e) => e.id === selected?.id);
+  if (selected?.kind === "lesson" && lesson) return <LessonDetail lesson={lesson} onClose={back} />;
+  if (selected?.kind === "payment") return <PaymentRecordDetail paymentId={selected.id} onClose={back} />;
+  if (selected?.kind === "expense" && expense) {
+    if (expenseAction === "edit" && !expense.voided_at && !expense.auto_generated)
+      return <ExpenseForm expense={expense} onClose={() => setExpenseAction(null)} />;
+    if (expenseAction === "void" && !expense.voided_at && !expense.auto_generated)
+      return <VoidDialog table="expenses" id={expense.id} onClose={() => setExpenseAction(null)} />;
+    return <Modal title="支出明細" onClose={back}>
+      <div className="detail-grid">
+        <div className="detail-item"><small>名稱</small><span>{expense.name}</span></div>
+        <div className="detail-item"><small>金額</small><strong>{money(expense.amount)}</strong></div>
+        <div className="detail-item"><small>日期</small><span>{expense.incurred_on}</span></div>
+        <div className="detail-item"><small>類別</small><span>{expense.category}</span></div>
+        <div className="detail-item"><small>場地</small><span>{data.venues.find((v) => v.id === expense.venue_id)?.name ?? "未指定"}</span></div>
+        <div className="detail-item"><small>狀態</small><span>{expense.voided_at ? "已作廢" : expense.auto_generated ? "課程自動成本" : "有效支出"}</span></div>
+        <div className="detail-item"><small>相關課程</small>{expense.lesson_id && data.lessons.some((l) => l.id === expense.lesson_id) ? <button className="text-btn" onClick={() => setSelected({kind:"lesson",id:expense.lesson_id!})}>{data.lessons.find((l) => l.id === expense.lesson_id)?.name}</button> : <span>未指定</span>}</div>
+        <div className="detail-item"><small>備註</small><span>{expense.notes || "無"}</span></div>
+      </div>
+      <div className="form-actions">
+        <Button variant="secondary" onClick={back}>返回明細清單</Button>
+        {!expense.voided_at && !expense.auto_generated && <>
+          <Button variant="secondary" onClick={() => setExpenseAction("edit")}>編輯支出</Button>
+          <Button variant="danger" onClick={() => setExpenseAction("void")}>作廢支出</Button>
+        </>}
+      </div>
+    </Modal>;
+  }
+  const inside = (day: string) => day >= from && day <= to;
+  const active = (p: DataSet["payments"][number]) => !p.voided_at || localDate(p.voided_at) > to;
+  const venueReceivables = new Set(data.receivables.filter((r) => data.lessons.some((l) => l.id === r.lesson_id && l.venue_id === venue)).map((r) => r.id));
+  const unpaid = dueRows(data, to).filter((x) => inside(x.due) && (!venue || x.lesson.venue_id === venue)).sort((a,b) => a.due.localeCompare(b.due));
+  const expenses = data.expenses.filter((e) => inside(e.incurred_on) && (!e.voided_at || localDate(e.voided_at) > to) && (!venue || e.venue_id === venue)).sort((a,b) => b.incurred_on.localeCompare(a.incurred_on));
+  const paymentRows = data.payments.filter((p) => active(p) && inside(p.paid_on)).map((p) => ({
+    id: p.id, paymentId: p.id, date: p.paid_on, payerId: p.payer_id,
+    amount: venue ? sum(data.payment_allocations.filter((a) => a.payment_id === p.id && venueReceivables.has(a.receivable_id) && (a.allocated_on ?? p.paid_on) <= to).map((a) => a.amount)) : p.amount,
+    label: "收款", notes: p.notes,
+  })).filter((p) => !venue || p.amount !== 0);
+  const refundRows = data.refunds.filter((f) => inside(f.refunded_on)).flatMap((f) => {
+    const p = data.payments.find((p) => p.id === f.payment_id && active(p));
+    if (!p || (venue && !data.payment_allocations.some((a) => a.id === f.allocation_id && venueReceivables.has(a.receivable_id)))) return [];
+    return [{ id: f.id, paymentId: p.id, date: f.refunded_on, payerId: p.payer_id, amount: -f.amount, label: "退款", notes: f.reason }];
+  });
+  const receipts = [...paymentRows, ...refundRows].sort((a,b) => b.date.localeCompare(a.date));
+  const totals = cashReport(data, from, to, venue);
+  const title = prefix + ({receipts: "已收款項明細", unpaid: "未收款項明細", costs: "雜物支出明細"}[kind]);
+  const count = kind === "unpaid" ? unpaid.length : kind === "receipts" ? receipts.length : expenses.length;
+  const open = (kind: "lesson" | "payment" | "expense", id: string) => setSelected({kind,id});
+  return <Modal title={title} wide onClose={onClose}>
+    <p className="unpaid-summary">{from} 至 {to} · {data.venues.find((v) => v.id === venue)?.name ?? "所有場地"}</p>
+    <p className="unpaid-summary">共 {count} 筆 · {kind === "unpaid" ? "尚欠" : kind === "receipts" ? "淨收款" : "支出合計"} {money(kind === "unpaid" ? totals.outstanding : kind === "receipts" ? totals.receipts : totals.costs)}</p>
+    {!count ? <Empty title="此期間沒有紀錄" text="依目前日期及場地篩選統計。" /> : <div className="table-scroll">
+      {kind === "unpaid" && <table><thead><tr><th>課程／日期</th><th>場地</th><th>付款對象</th><th>收款期限</th><th className="right">應收</th><th className="right">已收</th><th className="right">尚欠</th></tr></thead><tbody>
+        {unpaid.map((x) => <tr key={x.receivable.id} className="detail-clickable-row" onClick={() => open("lesson",x.lesson.id)}>
+          <td><button type="button" className="text-btn" onClick={(e) => {e.stopPropagation();open("lesson",x.lesson.id);}}>{x.lesson.name}</button><small>{localDate(x.lesson.starts_at)}</small></td>
+          <td>{data.venues.find((v) => v.id === x.lesson.venue_id)?.name ?? "未指定"}</td><td>{data.payers.find((p) => p.id === x.receivable.payer_id)?.name ?? "未指定"}</td><td>{x.due}</td><td className="amount">{money(x.receivable.amount)}</td><td className="amount">{money(x.receivable.amount-x.remaining)}</td><td className="amount">{money(x.remaining)}</td>
+        </tr>)}
+      </tbody></table>}
+      {kind === "receipts" && <table><thead><tr><th>日期</th><th>付款對象</th><th>類型</th><th>備註</th><th className="right">金額</th></tr></thead><tbody>
+        {receipts.map((x) => <tr key={x.label+x.id} className="detail-clickable-row" onClick={() => open("payment",x.paymentId)}>
+          <td>{x.date}</td><td><button type="button" className="text-btn" onClick={(e) => {e.stopPropagation();open("payment",x.paymentId);}}>{data.payers.find((p) => p.id === x.payerId)?.name ?? "未指定"}</button></td><td>{x.label}</td><td>{x.notes || "—"}</td><td className="amount">{money(x.amount)}</td>
+        </tr>)}
+      </tbody></table>}
+      {kind === "costs" && <table><thead><tr><th>日期</th><th>支出名稱</th><th>類別</th><th>場地</th><th className="right">金額</th></tr></thead><tbody>
+        {expenses.map((e) => <tr key={e.id} className="detail-clickable-row" onClick={() => open("expense",e.id)}>
+          <td>{e.incurred_on}</td><td><button type="button" className="text-btn" onClick={(event) => {event.stopPropagation();open("expense",e.id);}}>{e.name}</button></td><td>{e.category}</td><td>{data.venues.find((v) => v.id === e.venue_id)?.name ?? "未指定"}</td><td className="amount">{money(e.amount)}</td>
+        </tr>)}
+      </tbody></table>}
+    </div>}
+  </Modal>;
+}
 export function monthlySeries(
   data: Parameters<typeof report>[0],
   to: string,
@@ -195,7 +277,8 @@ export function ReportsPage() {
     [voiding, setVoiding] = useState<string | null>(null),
     [exportKind, setExportKind] = useState("summary"),
     [imageBusy, setImageBusy] = useState(false),
-    [showUnpaid, setShowUnpaid] = useState(false);
+    [drilldown, setDrilldown] = useState<FinancialDetailKind | null>(null),
+    [trackedLesson, setTrackedLesson] = useState<Lesson | null>(null);
   const r = cashReport(data, from, to, venue),
     series = monthlySeries(data, to, venue, from),
     unpaid = dueRows(data, to).filter(
@@ -218,9 +301,9 @@ export function ReportsPage() {
         </thead>
         <tbody>
           {unpaid.map((x) => (
-            <tr key={x.receivable.id}>
+            <tr key={x.receivable.id} className="detail-clickable-row" onClick={() => setTrackedLesson(x.lesson)}>
               <td>
-                {x.lesson.name}
+                <button type="button" className="text-btn" onClick={(e) => {e.stopPropagation();setTrackedLesson(x.lesson);}}>{x.lesson.name}</button>
                 <small>{localDate(x.lesson.starts_at)}</small>
               </td>
               <td>
@@ -449,7 +532,8 @@ export function ReportsPage() {
         <Metric
           label="期間已收款項"
           value={money(r.receipts)}
-          detail="實際收款減期間退款"
+          detail="實際收款減期間退款・點擊查看明細"
+          onClick={() => setDrilldown("receipts")}
           tone="green"
           icon={<Wallet size={18} />}
         />
@@ -457,11 +541,11 @@ export function ReportsPage() {
           label="期間未收款項"
           value={money(r.outstanding)}
           detail="依收款期限，計算至期間結束日・點擊查看明細"
-          onClick={() => setShowUnpaid(true)}
+          onClick={() => setDrilldown("unpaid")}
           tone="orange"
           icon={<Clock3 size={18} />}
         />
-        <Metric label="期間雜物支出" value={money(r.costs)} />
+        <Metric label="期間雜物支出" value={money(r.costs)} detail="點擊查看明細" onClick={() => setDrilldown("costs")} />
       </div>
       <div className="tabs">
         <button
@@ -626,21 +710,8 @@ export function ReportsPage() {
           </Button>
         </div>
       </details>
-      {showUnpaid && (
-        <Modal
-          title="期間未收款項明細"
-          wide
-          onClose={() => setShowUnpaid(false)}
-        >
-          <p className="unpaid-summary">
-            {from} 至 {to} · {data.venues.find((v) => v.id === venue)?.name ?? "所有場地"}
-          </p>
-          <p className="unpaid-summary">
-            共 {unpaid.length} 筆 · 尚欠 {money(r.outstanding)}
-          </p>
-          {unpaidDetails}
-        </Modal>
-      )}
+      {drilldown && <FinancialDrilldown kind={drilldown} from={from} to={to} venue={venue} prefix="期間" onClose={() => setDrilldown(null)} />}
+      {trackedLesson && <LessonDetail lesson={trackedLesson} onClose={() => setTrackedLesson(null)} />}
       {editing && (
         <ExpenseForm
           expense={editing === "new" ? undefined : editing}
