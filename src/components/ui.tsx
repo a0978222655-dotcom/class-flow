@@ -191,22 +191,31 @@ export function Metric({
   detail,
   icon,
   tone = "blue",
+  onClick,
 }: {
   label: string;
   value: string;
   detail?: string;
   icon?: ReactNode;
   tone?: string;
+  onClick?: () => void;
 }) {
-  return (
-    <article className="metric">
-      <div className="metric-top">
+  const content = (
+    <>
+      <span className="metric-top">
         <span>{label}</span>
         {icon && <span className={`metric-icon ${tone}`}>{icon}</span>}
-      </div>
+      </span>
       <strong>{value}</strong>
       {detail && <small>{detail}</small>}
-    </article>
+    </>
+  );
+  return onClick ? (
+    <button type="button" className="metric metric-clickable" onClick={onClick}>
+      {content}
+    </button>
+  ) : (
+    <article className="metric">{content}</article>
   );
 }
 export function PageTitle({
