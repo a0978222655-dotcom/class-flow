@@ -9,18 +9,181 @@ import {
   History,
   CalendarDays,
   RefreshCw,
+  Receipt,
 } from "lucide-react";
-import type { Lesson } from "@/lib/types";
+import type { DataSet, Lesson, Payment } from "@/lib/types";
 import { dateLabel, timeLabel } from "@/lib/dates";
 import { useClock } from "@/lib/hooks";
 import { courseKindLabels, dueDate, settlementLabels } from "@/lib/settlement";
 import { lessonPaid, paymentCredit } from "@/lib/finance";
 import { money, sum } from "@/lib/money";
 import { useApp, rpc } from "./provider";
-import { Modal, Button, Badge, billingLabels, statusLabels } from "./ui";
+import { Modal, Button, Badge, Field, billingLabels, statusLabels } from "./ui";
 import { LessonForm } from "./lesson-form";
 import { PaymentForm } from "./payment-form";
 import { InvoiceBuilder } from "./invoices";
+// Only allow this shortcut for a whole, erroneous receipt exclusively
+// allocated to this lesson. Shared monthly receipts and refunds need the ledger.
+function lessonPaymentOptions(data: DataSet, lessonId: string) {
+  const ids = new Set(
+    data.receivables.filter((r) => r.lesson_id === lessonId).map((r) => r.id),
+  );
+  return data.payments
+    .filter(
+      (p) =>
+        !p.voided_at &&
+        data.payment_allocations.some(
+          (a) => a.payment_id === p.id && ids.has(a.receivable_id),
+        ),
+    )
+    .map((payment) => {
+      const allocations = data.payment_allocations.filter(
+        (a) => a.payment_id === payment.id,
+      );
+      const hasRefund = data.refunds.some((r) => r.payment_id === payment.id);
+      const exclusive =
+        allocations.every((a) => ids.has(a.receivable_id)) &&
+        sum(allocations.map((a) => a.amount)) === payment.amount;
+      return {
+        payment,
+        reason: hasRefund
+          ? "已有退款，請至收款與帳單處理。"
+          : !exclusive
+            ? "包含其他課程或未分配預收款，請至收款與帳單處理。"
+            : "",
+      };
+    });
+}
+function LessonVoidPayment({
+  lesson,
+  onClose,
+  onSaved,
+}: {
+  lesson: Lesson;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const { data, busy, run, refresh } = useApp();
+  const [selected, setSelected] = useState<Payment | null>(null);
+  const [message, setMessage] = useState("");
+  const [pending, setPending] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const options = lessonPaymentOptions(data, lesson.id);
+  const current = options.find((x) => x.payment.id === selected?.id);
+  return (
+    <Modal title="作廢錯誤收款" onClose={onClose}>
+      <p className="notice-muted">
+        僅適用於誤登記的收款。作廢會取消整筆收款的付款分配，但保留原始紀錄。
+        若實際已收錢並退還，請在收款與帳單登記退款。
+      </p>
+      <div className="form-section">
+        {options.map(({ payment, reason }) => (
+          <div key={payment.id} className="form-section">
+            <label className="checkbox-label">
+              <input
+                type="radio"
+                name="lesson-void-payment"
+                checked={selected?.id === payment.id}
+                disabled={!!reason || busy || pending || checking}
+                onChange={() => {
+                  setSelected(payment);
+                  setMessage("");
+                }}
+              />
+              {payment.paid_on} · {money(payment.amount)}
+            </label>
+            {reason && <p className="notice-muted">{reason}</p>}
+          </div>
+        ))}
+        {!options.length && !pending && (
+          <p className="notice-muted">此課程沒有可作廢的有效收款。</p>
+        )}
+      </div>
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (!selected || !current || current.reason || pending || checking || busy) return;
+          const id = selected.id;
+          const reason = String(new FormData(e.currentTarget).get("reason") ?? "").trim();
+          if (!reason) return;
+          setMessage("");
+          const ok = await run(
+            async () => {
+              const snapshot = await refresh();
+              if (!snapshot) throw new Error("無法確認最新收款資料，請重新連線。");
+              const latest = lessonPaymentOptions(snapshot.data, lesson.id).find(
+                (x) => x.payment.id === id,
+              );
+              if (!latest || latest.reason || latest.payment.amount !== selected.amount)
+                throw new Error("收款資料已變更，請重新選擇並確認。");
+              return rpc("void_record", {
+                p_table: "payments",
+                p_id: id,
+                p_reason: reason,
+              });
+            },
+            "收款已作廢，可返回取消課程。",
+            {
+              verify: (snapshot) =>
+                snapshot.data.payments.some((p) => p.id === id && !!p.voided_at),
+              onError: (error, needsConfirmation) => {
+                setMessage(error);
+                setPending(needsConfirmation);
+              },
+            },
+          );
+          if (ok) onSaved();
+        }}
+      >
+        <Field label="作廢原因 *">
+          <textarea name="reason" required maxLength={1000} disabled={pending || checking || busy} />
+        </Field>
+        <label className="checkbox-label" style={{ marginTop: 12 }}>
+          <input type="checkbox" required disabled={pending || checking || busy} />
+          確認整筆為錯誤收款，並非實際退款。
+        </label>
+        {message && <p role="status" className="notice-error">{message}</p>}
+        <div className="form-actions">
+          <Button type="button" variant="secondary" onClick={onClose} disabled={busy || checking}>
+            返回課程
+          </Button>
+          {pending ? (
+            <Button
+              type="button"
+              busy={checking}
+              onClick={async () => {
+                if (!selected || checking) return;
+                setChecking(true);
+                try {
+                  const snapshot = await refresh();
+                  if (!snapshot) {
+                    setMessage("仍無法確認雲端狀態，請稍後重新確認。");
+                    return;
+                  }
+                  if (snapshot.data.payments.some((p) => p.id === selected.id && !!p.voided_at)) {
+                    onSaved();
+                  } else {
+                    setPending(false);
+                    setSelected(null);
+                    setMessage("已重新讀取雲端資料，請確認後再操作。");
+                  }
+                } finally {
+                  setChecking(false);
+                }
+              }}
+            >
+              重新確認
+            </Button>
+          ) : (
+            <Button type="submit" variant="danger" busy={busy} disabled={!current || !!current.reason || checking}>
+              確認作廢
+            </Button>
+          )}
+        </div>
+      </form>
+    </Modal>
+  );
+}
 export function LessonDetail({
   lesson: incoming,
   onClose,
@@ -44,6 +207,7 @@ export function LessonDetail({
       (a) => a.lesson_id === lesson.id && !a.archived,
     ),
     paid = lessonPaid(data, lesson);
+  const hasRelatedPayments = lessonPaymentOptions(data, lesson.id).length > 0;
   const availableCredit = lesson.payer_id
     ? sum(
         data.payments
@@ -138,6 +302,17 @@ export function LessonDetail({
     return (
       <PaymentForm lessonId={lesson.id} onClose={() => setMode("detail")} />
     );
+  if (mode === "void-payment")
+    return (
+      <LessonVoidPayment
+        lesson={lesson}
+        onClose={() => setMode("detail")}
+        onSaved={() => {
+          setFeedback({ message: "收款已作廢，可再按取消課程。" });
+          setMode("detail");
+        }}
+      />
+    );
   if (mode === "invoice")
     return (
       <InvoiceBuilder lessonId={lesson.id} onClose={() => setMode("detail")} />
@@ -208,6 +383,16 @@ export function LessonDetail({
               <FileImage size={15} />
               產生帳單
             </Button>
+            {hasRelatedPayments && (
+              <Button
+                variant="danger"
+                disabled={busy || checking || !!pending}
+                onClick={() => setMode("void-payment")}
+              >
+                <Receipt size={15} />
+                作廢收款
+              </Button>
+            )}
             <Button
               variant="danger"
               busy={busy && saving === "cancelled"}
