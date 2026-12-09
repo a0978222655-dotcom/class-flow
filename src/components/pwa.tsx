@@ -83,7 +83,7 @@ export function PwaProvider({ children }: { children: ReactNode }) {
       window.isSecureContext
     ) {
       void navigator.serviceWorker
-        .register("/sw.js", { scope: "/", updateViaCache: "none" })
+        .register((process.env.NEXT_PUBLIC_BASE_PATH || "") + "/sw.js", { scope: (process.env.NEXT_PUBLIC_BASE_PATH || "") + "/", updateViaCache: "none" })
         .catch(() => {
           setError("安裝功能暫時無法準備，請重新整理後再試。");
         });

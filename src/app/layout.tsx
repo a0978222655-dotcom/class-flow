@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { AppProvider } from "@/components/provider";
 import { PwaProvider } from "@/components/pwa";
 import "./globals.css";
+const base = process.env.NEXT_PUBLIC_BASE_PATH || "";
 export const metadata: Metadata = {
   title: "ClassFlow｜個人教練排課與財務管理",
   description:
@@ -11,10 +12,10 @@ export const metadata: Metadata = {
   appleWebApp: { capable: true, title: "ClassFlow", statusBarStyle: "default" },
   formatDetection: { telephone: false },
   icons: {
-    icon: "/icon.svg",
+    icon: base + "/icon.svg",
     apple: [
       {
-        url: "/icons/apple-touch-icon.png",
+        url: base + "/icons/apple-touch-icon.png",
         sizes: "180x180",
         type: "image/png",
       },

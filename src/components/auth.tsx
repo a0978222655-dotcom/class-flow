@@ -89,14 +89,14 @@ export function Auth() {
       if (mode === "signup") {
         const { error } = await supabase().auth.signUp({
           ...v,
-          options: { emailRedirectTo: location.origin + "/" },
+          options: { emailRedirectTo: location.origin + (process.env.NEXT_PUBLIC_BASE_PATH || "") + "/" },
         });
         if (error) throw error;
         setNotice("已送出註冊申請，請前往信箱完成驗證後登入。");
       }
       if (mode === "forgot") {
         const { error } = await supabase().auth.resetPasswordForEmail(v.email, {
-          redirectTo: location.origin + "/?reset=1",
+          redirectTo: location.origin + (process.env.NEXT_PUBLIC_BASE_PATH || "") + "/?reset=1",
         });
         if (error) throw error;
         setNotice("若此 Email 有註冊帳號，將收到重設密碼信。");
@@ -108,7 +108,7 @@ export function Auth() {
         if (error) throw error;
         setNotice("密碼已更新，請使用新密碼登入。");
         await supabase().auth.signOut();
-        history.replaceState({}, "", "/");
+        history.replaceState({}, "", (process.env.NEXT_PUBLIC_BASE_PATH || "") + "/");
         setMode("login");
       }
     } catch (e) {

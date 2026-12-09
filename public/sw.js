@@ -1,13 +1,14 @@
 /* Only public icons and an empty offline screen are cached. Business data,
    Supabase APIs, auth responses, documents and private files stay on network. */
-const CACHE = "classflow-static-v2";
+const BASE = new URL(self.registration.scope).pathname.replace(/\/$/, "");
+const CACHE = "classflow-static-v3:" + BASE;
 const ASSETS = [
   "/offline.html",
   "/icons/icon-192.png",
   "/icons/icon-512.png",
   "/icons/icon-maskable-512.png",
   "/icons/apple-touch-icon.png",
-];
+].map((path) => BASE + path);
 self.addEventListener("install", (event) => {
   event.waitUntil(
     (async () => {
@@ -21,8 +22,8 @@ self.addEventListener("install", (event) => {
           // Static hosts may canonicalize /offline.html to /offline. Only these
           // known same-origin aliases are trusted; auth/other redirects fail.
           const allowedPaths =
-            asset === "/offline.html"
-              ? ["/offline.html", "/offline", "/offline/"]
+            asset === BASE + "/offline.html"
+              ? [BASE + "/offline.html", BASE + "/offline", BASE + "/offline/"]
               : [asset];
           if (
             !response.ok ||
@@ -73,6 +74,7 @@ self.addEventListener("fetch", (event) => {
   if (
     request.method !== "GET" ||
     url.origin !== self.location.origin ||
+    !url.pathname.startsWith(BASE + "/") ||
     request.headers.has("authorization")
   )
     return;
@@ -80,7 +82,7 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request).catch(
         async () =>
-          (await (await caches.open(CACHE)).match("/offline.html")) ??
+          (await (await caches.open(CACHE)).match(BASE + "/offline.html")) ??
           new Response("目前沒有網路，請連線後重新開啟 ClassFlow。", {
             status: 503,
             headers: { "Content-Type": "text/plain; charset=utf-8" },
