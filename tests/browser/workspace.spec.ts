@@ -129,6 +129,7 @@ interface MockOptions {
   sharedCredit?: boolean;
   existingInvoice?: boolean;
   sharedInvoice?: boolean;
+  withExpense?: boolean;
   paymentLostResponse?: boolean;
   failReadAfterPayment?: boolean;
   extraLessons?: number;
@@ -270,6 +271,11 @@ async function mock(
       description: "其他課程", starts_at: day + "T10:00:00+08:00", minutes: 60, amount: 80000,
     });
   }
+  if (options.withExpense) state.expenses.push({
+    id: crypto.randomUUID(), user_id: uid, name: "測試交通費", amount: 20000,
+    incurred_on: day, category: "交通費", venue_id: venue, lesson_id: lesson,
+    notes: "測試支出備註", auto_generated: false, voided_at: null,
+  });
   if (options.noProfile) state.profiles = [];
   const qrPng = await page.evaluate(() => {
     const c = document.createElement("canvas");
@@ -702,6 +708,39 @@ for (const status of ["cancelled", "rescheduled"] as const) {
     await page.getByRole("button", { name: "行事曆", exact: true }).click();
     await expect(page.getByLabel("依狀態篩選")).toHaveValue("");
     await expect(page.locator(".fc-daygrid-event")).toHaveCount(0);
+  });
+}
+
+for (const route of ["/dashboard/", "/reports/"]) {
+  test(`三種財務卡片可深入原始紀錄 ${route}`, async ({ page }) => {
+    await page.setViewportSize({ width: 820, height: 1180 });
+    await mock(page, true, { credit: 40000, allocatedCredit: true, withExpense: true });
+    await page.goto(route);
+    const prefix = route === "/dashboard/" ? "本月" : "期間";
+    await page.getByRole("button", { name: new RegExp(prefix + "未收款項") }).click();
+    let dialog = page.getByRole("dialog", { name: prefix + "未收款項明細" });
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("row").filter({ hasText: "測試肌力課" }).getByRole("cell").last().click();
+    await expect(page.getByRole("dialog", { name: "測試肌力課" })).toBeVisible();
+    await page.getByRole("button", { name: "關閉", exact: true }).click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "關閉", exact: true }).click();
+    await page.getByRole("button", { name: new RegExp(route === "/dashboard/" ? "本月已完成收款" : "期間已收款項") }).click();
+    dialog = page.getByRole("dialog", { name: prefix + "已收款項明細" });
+    await dialog.getByRole("row").filter({ hasText: "測試付款單位" }).getByRole("cell").last().click();
+    await expect(page.getByRole("dialog", { name: "收款明細" })).toBeVisible();
+    await page.getByRole("button", { name: "測試肌力課", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "測試肌力課" })).toBeVisible();
+    await page.getByRole("button", { name: "關閉", exact: true }).click();
+    await page.getByRole("button", { name: "返回明細清單", exact: true }).click();
+    await dialog.getByRole("button", { name: "關閉", exact: true }).click();
+    await page.getByRole("button", { name: new RegExp(prefix + "雜物支出") }).click();
+    dialog = page.getByRole("dialog", { name: prefix + "雜物支出明細" });
+    await dialog.getByRole("row").filter({ hasText: "測試交通費" }).getByRole("cell").last().click();
+    await expect(page.getByRole("dialog", { name: "支出明細" })).toBeVisible();
+    await expect(page.getByText("測試支出備註", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "編輯支出", exact: true }).click();
+    await expect(page.getByRole("dialog", { name: "編輯支出" })).toBeVisible();
   });
 }
 
