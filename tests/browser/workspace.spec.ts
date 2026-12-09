@@ -127,6 +127,8 @@ interface MockOptions {
   credit?: number;
   allocatedCredit?: boolean;
   sharedCredit?: boolean;
+  existingInvoice?: boolean;
+  sharedInvoice?: boolean;
   paymentLostResponse?: boolean;
   failReadAfterPayment?: boolean;
   extraLessons?: number;
@@ -248,6 +250,24 @@ async function mock(
       receivable_id: receivable,
       amount: options.sharedCredit ? options.credit / 2 : options.credit,
       allocated_on: day,
+    });
+  }
+  if (options.existingInvoice) {
+    const invoiceId = "99999999-9999-4999-8999-999999999999";
+    state.invoices.push({
+      id: invoiceId, user_id: uid, number: "CF-TEST", payer_id: payer,
+      title: "測試帳單", due_on: day, total: 160000, teacher_name: "測試教練",
+      payer_name: "測試付款單位", bank_snapshot: null, notes: "", voided_at: null,
+    });
+    state.invoice_items.push({
+      id: crypto.randomUUID(), user_id: uid, invoice_id: invoiceId,
+      receivable_id: receivable, lesson_id: lesson, description: "測試肌力課",
+      starts_at: day + "T06:00:00+08:00", minutes: 120, amount: 160000,
+    });
+    if (options.sharedInvoice) state.invoice_items.push({
+      id: crypto.randomUUID(), user_id: uid, invoice_id: invoiceId,
+      receivable_id: crypto.randomUUID(), lesson_id: crypto.randomUUID(),
+      description: "其他課程", starts_at: day + "T10:00:00+08:00", minutes: 60, amount: 80000,
     });
   }
   if (options.noProfile) state.profiles = [];
@@ -561,6 +581,10 @@ async function mock(
             allocated_on: args.p_paid_on,
           });
       }
+      if (rpcName === "void_record" && args.p_table === "invoices") {
+        const invoice = state.invoices.find((i) => i.id === args.p_id);
+        if (invoice) invoice.voided_at = new Date().toISOString();
+      }
       if (rpcName === "void_record" && args.p_table === "payments") {
         const payment = state.payments.find((p) => p.id === args.p_id);
         if (payment) payment.voided_at = new Date().toISOString();
@@ -685,6 +709,32 @@ test("取消課程後從行事曆移除，重新載入仍隱藏並保留歷史�
   await page.getByRole("button", { name: "行事曆", exact: true }).click();
   await expect(page.getByLabel("依狀態篩選")).toHaveValue("");
   await expect(event).toHaveCount(0);
+});
+
+test("已有帳單的課程可從取消流程作廢帳單，再取消課程", async ({ page }) => {
+  const calls = await mock(page, true, { existingInvoice: true });
+  await openLesson(page);
+  await page.getByRole("button", { name: "取消課程", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "作廢帳單" })).toBeVisible();
+  await page.getByRole("radio").check();
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "確認作廢帳單", exact: true }).click();
+  await expect(page.locator(".lesson-feedback")).toContainText("帳單已作廢");
+  expect(calls.find((c) => c.name === "void_record")?.args).toMatchObject({
+    p_table: "invoices", p_id: "99999999-9999-4999-8999-999999999999",
+  });
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "取消課程", exact: true }).click();
+  await expect(page.locator(".lesson-feedback")).toContainText("從行事曆移除");
+});
+
+test("不從單堂課程直接作廢共用帳單", async ({ page }) => {
+  const calls = await mock(page, true, { existingInvoice: true, sharedInvoice: true });
+  await openLesson(page);
+  await page.getByRole("button", { name: "作廢帳單", exact: true }).click();
+  await expect(page.getByRole("radio")).toBeDisabled();
+  await expect(page.getByRole("button", { name: "確認作廢帳單" })).toBeDisabled();
+  expect(calls.filter((c) => c.name === "void_record")).toHaveLength(0);
 });
 
 test("課程明細可直接作廢錯誤收款，再取消課程", async ({ page }) => {
