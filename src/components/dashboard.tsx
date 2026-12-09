@@ -2,11 +2,12 @@
 import { useState } from "react";
 import { Plus, Wallet, CalendarDays, Bell } from "lucide-react";
 import { useApp } from "./provider";
-import { Metric, PageTitle, Button, Empty, Badge, Modal, statusLabels } from "./ui";
+import { Metric, PageTitle, Button, Empty, Badge, statusLabels } from "./ui";
 import { money } from "@/lib/money";
 import { dateLabel, localDate, rangeFor, timeLabel, today } from "@/lib/dates";
 import { cashReport, dueRows, monthlyGroups } from "@/lib/settlement";
 import type { Lesson } from "@/lib/types";
+import { FinancialDrilldown, type FinancialDetailKind } from "./reports";
 import { LessonForm } from "./lesson-form";
 import { LessonDetail } from "./lesson-detail";
 import { PaymentForm } from "./payment-form";
@@ -15,16 +16,12 @@ export function Dashboard() {
   const { data } = useApp(),
     [creating, setCreating] = useState(false),
     [payment, setPayment] = useState(false),
-    [showUnpaid, setShowUnpaid] = useState(false),
+    [drilldown, setDrilldown] = useState<FinancialDetailKind | null>(null),
     [detail, setDetail] = useState<Lesson | null>(null),
     [monthly, setMonthly] = useState<MonthlyGroup | null>(null);
   const day = today(),
     [from, to] = rangeFor("month"),
     r = cashReport(data, from, to);
-  // Match cashReport's due-date and period-end allocation rules exactly.
-  const unpaid = dueRows(data, to)
-    .filter((row) => row.due >= from && row.due <= to)
-    .sort((a, b) => a.due.localeCompare(b.due));
   const all = [...data.lessons].sort((a, b) =>
     a.starts_at.localeCompare(b.starts_at),
   );
@@ -115,20 +112,22 @@ export function Dashboard() {
         <Metric
           label="本月已完成收款"
           value={money(r.receipts)}
-          detail="按實際收款日，扣除本月退款"
+          detail="按實際收款日，扣除本月退款・點擊查看明細"
+          onClick={() => setDrilldown("receipts")}
           tone="green"
         />
         <Metric
           label="本月未收款項"
           value={money(r.outstanding)}
           detail="本月到期，截至月底・點擊查看明細"
-          onClick={() => setShowUnpaid(true)}
+          onClick={() => setDrilldown("unpaid")}
           tone="orange"
         />
         <Metric
           label="本月雜物支出"
           value={money(r.costs)}
-          detail="按支出日期計算"
+          detail="按支出日期計算・點擊查看明細"
+          onClick={() => setDrilldown("costs")}
         />
       </div>
       <div className="overview-grid">
@@ -178,53 +177,7 @@ export function Dashboard() {
           {list(upcoming)}
         </section>
       </div>
-      {showUnpaid && (
-        <Modal title="本月未收款項明細" wide onClose={() => setShowUnpaid(false)}>
-          <p className="unpaid-summary">{from} 至 {to}</p>
-          <p className="unpaid-summary">共 {unpaid.length} 筆 · 尚欠 {money(r.outstanding)}</p>
-          {unpaid.length ? (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>課程／日期</th>
-                    <th>場地</th>
-                    <th>付款對象</th>
-                    <th>收款期限</th>
-                    <th className="right">應收</th>
-                    <th className="right">已收</th>
-                    <th className="right">尚欠</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {unpaid.map((row) => (
-                    <tr key={row.receivable.id} className="detail-clickable-row"
-                      onClick={() => { setShowUnpaid(false); setDetail(row.lesson); }}>
-                      <td>
-                        <button type="button" className="text-btn"
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setShowUnpaid(false);
-                            setDetail(row.lesson);
-                          }}>{row.lesson.name}</button>
-                        <small>{dateLabel(row.lesson.starts_at)}</small>
-                      </td>
-                      <td>{data.venues.find((v) => v.id === row.lesson.venue_id)?.name ?? "未指定"}</td>
-                      <td>{data.payers.find((p) => p.id === row.receivable.payer_id)?.name ?? "未指定"}</td>
-                      <td>{row.due}</td>
-                      <td className="amount">{money(row.receivable.amount)}</td>
-                      <td className="amount">{money(row.receivable.amount - row.remaining)}</td>
-                      <td className="amount">{money(row.remaining)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <Empty title="本月沒有未收款項" text="依本月收款期限統計。" />
-          )}
-        </Modal>
-      )}
+      {drilldown && <FinancialDrilldown kind={drilldown} from={from} to={to} prefix="本月" onClose={() => setDrilldown(null)} />}
       {creating && <LessonForm onClose={() => setCreating(false)} />}
       {payment && <PaymentForm onClose={() => setPayment(false)} />}
       {detail && (
