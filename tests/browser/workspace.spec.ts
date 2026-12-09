@@ -626,8 +626,25 @@ test("V2 平板首頁僅三項指標與六個導覽，月曆使用五週與場�
   await expect(event).toHaveCSS("background-color", "rgb(70, 167, 142)");
   await expect(event).toHaveCSS("border-top-left-radius", "10px");
   await expect(event).toHaveCSS("border-bottom-right-radius", "10px");
+  const title = event.locator(".calendar-event > strong");
+  const time = event.locator(".calendar-event > span");
+  await expect(title).toHaveCSS(
+    "color",
+    await time.evaluate((element) => getComputedStyle(element).color),
+  );
   await noOverflow(page);
   await page.screenshot({ path: ".qa/v2-calendar-tablet.png", fullPage: true });
+});
+
+test("財務報表未收款卡片可開啟同期間明細", async ({ page }) => {
+  await mock(page);
+  await page.goto("/reports/");
+  await page.getByRole("button", { name: /期間未收款項/ }).click();
+  const dialog = page.getByRole("dialog", { name: "期間未收款項明細" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText("測試肌力課", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("測試體育中心", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("測試付款單位", { exact: true })).toBeVisible();
 });
 
 test("待收款可點整列開啟課程明細", async ({ page }) => {
@@ -942,7 +959,7 @@ test("手機 390px 全頁面無水平溢出，抽屜與表單可操作", async (
     await noOverflow(page);
   }
   await page.goto("/calendar/");
-  await expect(page.locator(".fc-listWeek-view")).toBeVisible();
+  await expect(page.locator(".fc-dayGridMonth-view")).toBeVisible();
   await page.getByRole("button", { name: "新增課程", exact: true }).click();
   await expect(page.getByRole("dialog")).toBeVisible();
   await noOverflow(page);
@@ -1434,6 +1451,8 @@ test("手機觸控可捲動課表與頁面，課程視窗只捲內容，關閉�
   await mock(page, true, { extraLessons: 24 });
   const cdp = await context.newCDPSession(page);
   await page.goto("/calendar/");
+  await expect(page.locator(".fc-dayGridMonth-view")).toBeVisible();
+  await page.locator(".fc-listWeek-button").click();
   await expect(page.locator(".fc-listWeek-view")).toBeVisible();
   await page.locator(".fc").scrollIntoViewIfNeeded();
   const scroller = page.locator(".fc-scroller").last();
