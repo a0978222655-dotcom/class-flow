@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useState, type MouseEvent } from "react";
 import {
   Plus,
   FileImage,
@@ -37,6 +37,19 @@ const methods: Record<string, string> = {
   cash: "現金",
   other: "其他",
 };
+// Keep native table semantics and the existing keyboard-accessible detail buttons.
+function openRowDetail(
+  event: MouseEvent<HTMLTableRowElement>,
+  open: () => void,
+) {
+  if (
+    event.target instanceof Element &&
+    event.target.closest("button, a, input, select, textarea")
+  ) {
+    return;
+  }
+  open();
+}
 function VoidDialog({
   table,
   id,
@@ -459,7 +472,11 @@ export function PaymentsPage() {
                 {rs.map((r) => {
                   const l = data.lessons.find((l) => l.id === r.lesson_id)!;
                   return (
-                    <tr key={r.id}>
+                    <tr
+                      key={r.id}
+                      className="detail-clickable-row"
+                      onClick={(event) => openRowDetail(event, () => setDetail(l))}
+                    >
                       <td>
                         <button
                           className="text-btn"
@@ -510,7 +527,11 @@ export function PaymentsPage() {
               </thead>
               <tbody>
                 {ps.map((p) => (
-                  <tr key={p.id}>
+                  <tr
+                    key={p.id}
+                    className="detail-clickable-row"
+                    onClick={(event) => openRowDetail(event, () => setPayment(p))}
+                  >
                     <td>{p.paid_on}</td>
                     <td>
                       <button
@@ -574,7 +595,11 @@ export function PaymentsPage() {
                       i.total -
                       sum(items.map((x) => allocated(data, x.receivable_id)));
                   return (
-                    <tr key={i.id}>
+                    <tr
+                      key={i.id}
+                      className="detail-clickable-row"
+                      onClick={(event) => openRowDetail(event, () => setInvoice(i))}
+                    >
                       <td>
                         <button
                           className="text-btn"
