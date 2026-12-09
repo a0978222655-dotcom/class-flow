@@ -24,7 +24,10 @@ export function Dashboard() {
     a.starts_at.localeCompare(b.starts_at),
   );
   const todays = all.filter(
-    (l) => localDate(l.starts_at) === day && l.status !== "rescheduled",
+    (l) =>
+      localDate(l.starts_at) === day &&
+      l.status !== "rescheduled" &&
+      l.status !== "cancelled",
   );
   const upcoming = all
     .filter((l) => localDate(l.starts_at) > day && l.status === "scheduled")
