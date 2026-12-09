@@ -85,7 +85,7 @@ small {
 svg {
   flex-shrink: 0;
 }
-input:not([type="checkbox"]):not([type="color"]),
+input:not([type="checkbox"]):not([type="color"]):not([type="radio"]),
 select,
 textarea {
   width: 100%;
@@ -105,10 +105,20 @@ textarea:focus {
   border-color: #7d9ffa;
   box-shadow: 0 0 0 3px #edf2ff;
 }
-input[type="checkbox"] {
+input[type="checkbox"],
+input[type="radio"] {
   width: 18px;
   height: 18px;
+  flex: 0 0 18px;
+  margin: 0;
   accent-color: var(--blue);
+}
+input[type="radio"]:focus {
+  box-shadow: none;
+}
+input[type="radio"]:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: 3px;
 }
 input[type="color"] {
   height: 44px;
@@ -2787,7 +2797,7 @@ td small {
     bottom: calc(145px + env(safe-area-inset-bottom));
     right: 14px;
   }
-  input:not([type="checkbox"]):not([type="color"]),
+  input:not([type="checkbox"]):not([type="color"]):not([type="radio"]),
   select,
   textarea {
     font-size: 16px !important;
@@ -2847,7 +2857,7 @@ td small {
   color: #617086;
   font-size: 14px;
 }
-.field input:not([type="checkbox"]):not([type="color"]),
+.field input:not([type="checkbox"]):not([type="color"]):not([type="radio"]),
 .field select,
 .field textarea {
   min-height: 48px;
