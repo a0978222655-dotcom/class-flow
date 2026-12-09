@@ -11,7 +11,7 @@ import {
   RefreshCw,
   Receipt,
 } from "lucide-react";
-import type { DataSet, Lesson, Payment } from "@/lib/types";
+import type { DataSet, Invoice, Lesson, Payment } from "@/lib/types";
 import { dateLabel, timeLabel } from "@/lib/dates";
 import { useClock } from "@/lib/hooks";
 import { courseKindLabels, dueDate, settlementLabels } from "@/lib/settlement";
@@ -184,6 +184,112 @@ function LessonVoidPayment({
     </Modal>
   );
 }
+function lessonInvoiceOptions(data: DataSet, lessonId: string) {
+  const ids = new Set(
+    data.receivables.filter((r) => r.lesson_id === lessonId).map((r) => r.id),
+  );
+  const belongs = (item: DataSet["invoice_items"][number]) =>
+    item.lesson_id === lessonId || ids.has(item.receivable_id);
+  return data.invoices
+    .filter((invoice) => !invoice.voided_at &&
+      data.invoice_items.some((item) => item.invoice_id === invoice.id && belongs(item)))
+    .map((invoice) => ({
+      invoice,
+      shared: data.invoice_items.some(
+        (item) => item.invoice_id === invoice.id && !belongs(item),
+      ),
+    }));
+}
+function LessonVoidInvoice({
+  lesson, onClose, onSaved,
+}: {
+  lesson: Lesson;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const { data, busy, run, refresh } = useApp();
+  const [selected, setSelected] = useState<Invoice | null>(null);
+  const [message, setMessage] = useState("");
+  const [pending, setPending] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const lock = useRef(false);
+  const options = lessonInvoiceOptions(data, lesson.id);
+  const current = options.find((x) => x.invoice.id === selected?.id);
+  return (
+    <Modal title="作廢帳單" onClose={onClose}>
+      <p className="notice-muted">
+        作廢帳單只會讓原帳單失效，不會退款或作廢收款。原始帳單仍保留供查詢。
+        若已將帳單傳給付款人，請通知對方不要再使用。
+      </p>
+      <div className="form-section">
+        {options.map(({ invoice, shared }) => (
+          <div key={invoice.id} className="form-section">
+            <label className="checkbox-label">
+              <input type="radio" name="lesson-void-invoice"
+                checked={selected?.id === invoice.id}
+                disabled={shared || busy || pending || checking}
+                onChange={() => { setSelected(invoice); setMessage(""); }}
+              />
+              {invoice.title} · {invoice.number} · {money(invoice.total)}
+            </label>
+            {shared && <p className="notice-muted">此帳單包含其他課程，請至收款與帳單的歷史帳單確認整張帳單，再作廢並重開其餘課程。</p>}
+          </div>
+        ))}
+        {!options.length && !pending && <p>此課程沒有有效帳單。</p>}
+      </div>
+      <form onSubmit={async (e) => {
+        e.preventDefault();
+        if (!selected || !current || current.shared || busy || pending || checking || lock.current) return;
+        const id = selected.id;
+        const reason = String(new FormData(e.currentTarget).get("reason") ?? "").trim();
+        if (!reason) return;
+        lock.current = true;
+        setMessage("");
+        try {
+          const ok = await run(async () => {
+            const snapshot = await refresh();
+            if (!snapshot) throw new Error("無法確認最新帳單，請重新連線。");
+            const latest = lessonInvoiceOptions(snapshot.data, lesson.id).find((x) => x.invoice.id === id);
+            if (!latest || latest.shared || latest.invoice.total !== selected.total)
+              throw new Error("帳單資料已變更，請重新確認。");
+            return rpc("void_record", { p_table: "invoices", p_id: id, p_reason: reason });
+          }, "帳單已作廢", {
+            verify: (snapshot) => snapshot.data.invoices.some((i) => i.id === id && !!i.voided_at),
+            onError: (error, needsConfirmation) => { setMessage(error); setPending(needsConfirmation); },
+          });
+          if (ok) onSaved();
+        } finally { lock.current = false; }
+      }}>
+        <Field label="作廢原因 *">
+          <textarea name="reason" defaultValue="取消課程／帳單不再使用" required maxLength={1000} disabled={busy || pending || checking} />
+        </Field>
+        <label className="checkbox-label" style={{ marginTop: 12 }}>
+          <input type="checkbox" required disabled={busy || pending || checking} />
+          確認此帳單不再有效。
+        </label>
+        {message && <p role="status" className="notice-error">{message}</p>}
+        <div className="form-actions">
+          <Button type="button" variant="secondary" onClick={onClose} disabled={busy || checking}>返回課程</Button>
+          {pending ? (
+            <Button type="button" busy={checking} onClick={async () => {
+              if (!selected || lock.current) return;
+              lock.current = true;
+              setChecking(true);
+              try {
+                const snapshot = await refresh();
+                if (!snapshot) { setMessage("仍無法確認雲端狀態，請重新確認。"); return; }
+                if (snapshot.data.invoices.some((i) => i.id === selected.id && !!i.voided_at)) onSaved();
+                else { setPending(false); setSelected(null); setMessage("已重新讀取最新帳單，請確認後再操作。"); }
+              } finally { setChecking(false); lock.current = false; }
+            }}>重新確認</Button>
+          ) : (
+            <Button type="submit" variant="danger" busy={busy} disabled={!current || current.shared || checking}>確認作廢帳單</Button>
+          )}
+        </div>
+      </form>
+    </Modal>
+  );
+}
 export function LessonDetail({
   lesson: incoming,
   onClose,
@@ -208,6 +314,7 @@ export function LessonDetail({
     ),
     paid = lessonPaid(data, lesson);
   const hasRelatedPayments = lessonPaymentOptions(data, lesson.id).length > 0;
+  const relatedInvoices = lessonInvoiceOptions(data, lesson.id);
   const availableCredit = lesson.payer_id
     ? sum(
         data.payments
@@ -217,6 +324,15 @@ export function LessonDetail({
     : 0;
   const status = async (next: string) => {
     if (busy || checking || pending) return;
+    if (next === "cancelled" && paid > (lesson.waived ? 0 : lesson.cancellation_fee)) {
+      setFeedback({ error: true, message: "此課程仍有超過取消費的已收款。若為誤登記，請作廢收款；若實際退錢，請登記退款。" });
+      if (hasRelatedPayments) setMode("void-payment");
+      return;
+    }
+    if (next === "cancelled" && relatedInvoices.length) {
+      setMode("void-invoice");
+      return;
+    }
     if (next === "completed" && Date.parse(lesson.ends_at) > Date.now()) {
       setFeedback({
         error: true,
@@ -313,6 +429,17 @@ export function LessonDetail({
         }}
       />
     );
+  if (mode === "void-invoice")
+    return (
+      <LessonVoidInvoice
+        lesson={lesson}
+        onClose={() => setMode("detail")}
+        onSaved={() => {
+          setFeedback({ message: "帳單已作廢，請再按取消課程。若仍有其他有效帳單，請先處理。" });
+          setMode("detail");
+        }}
+      />
+    );
   if (mode === "invoice")
     return (
       <InvoiceBuilder lessonId={lesson.id} onClose={() => setMode("detail")} />
@@ -383,6 +510,13 @@ export function LessonDetail({
               <FileImage size={15} />
               產生帳單
             </Button>
+            {relatedInvoices.length > 0 && (
+              <Button variant="danger" disabled={busy || checking || !!pending}
+                onClick={() => setMode("void-invoice")}>
+                <FileImage size={15} />
+                作廢帳單
+              </Button>
+            )}
             {hasRelatedPayments && (
               <Button
                 variant="danger"
@@ -445,6 +579,9 @@ export function LessonDetail({
               : "未收款"}
         </Badge>
       </div>
+      {relatedInvoices.length > 0 && (
+        <p className="info-box">此課程有 {relatedInvoices.length} 張有效帳單。取消課程前可直接在此作廢帳單，不影響收款紀錄。</p>
+      )}
       {!lesson.payer_id && (
         <p className="info-box">
           尚未指定付款人。點「登記收款」即可選擇或新增付款人；課程開始前也能預收。
