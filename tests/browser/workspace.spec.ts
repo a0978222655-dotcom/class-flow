@@ -125,6 +125,8 @@ interface MockOptions {
   noPayers?: boolean;
   receivable?: Record<string, unknown>;
   credit?: number;
+  allocatedCredit?: boolean;
+  sharedCredit?: boolean;
   paymentLostResponse?: boolean;
   failReadAfterPayment?: boolean;
   extraLessons?: number;
@@ -238,6 +240,16 @@ async function mock(
       proof_path: null,
       voided_at: null,
     });
+  if (options.credit && options.allocatedCredit) {
+    state.payment_allocations.push({
+      id: crypto.randomUUID(),
+      user_id: uid,
+      payment_id: "77777777-7777-4777-8777-777777777777",
+      receivable_id: receivable,
+      amount: options.sharedCredit ? options.credit / 2 : options.credit,
+      allocated_on: day,
+    });
+  }
   if (options.noProfile) state.profiles = [];
   const qrPng = await page.evaluate(() => {
     const c = document.createElement("canvas");
@@ -549,6 +561,10 @@ async function mock(
             allocated_on: args.p_paid_on,
           });
       }
+      if (rpcName === "void_record" && args.p_table === "payments") {
+        const payment = state.payments.find((p) => p.id === args.p_id);
+        if (payment) payment.voided_at = new Date().toISOString();
+      }
       if (rpcName === "allocate_credit_v2")
         for (const a of args.p_allocations)
           state.payment_allocations.push({
@@ -669,6 +685,39 @@ test("取消課程後從行事曆移除，重新載入仍隱藏並保留歷史�
   await page.getByRole("button", { name: "行事曆", exact: true }).click();
   await expect(page.getByLabel("依狀態篩選")).toHaveValue("");
   await expect(event).toHaveCount(0);
+});
+
+test("課程明細可直接作廢錯誤收款，再取消課程", async ({ page }) => {
+  const calls = await mock(page, true, { credit: 160000, allocatedCredit: true });
+  await openLesson(page);
+  await page.getByRole("button", { name: "作廢收款", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "作廢錯誤收款" })).toBeVisible();
+  await page.getByRole("radio").check();
+  await page.getByLabel("作廢原因 *").fill("誤登記收款");
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "確認作廢", exact: true }).click();
+  await expect(page.locator(".lesson-feedback")).toContainText("收款已作廢");
+  expect(calls.filter((c) => c.name === "void_record")).toHaveLength(1);
+  expect(calls.find((c) => c.name === "void_record")?.args).toMatchObject({
+    p_table: "payments",
+    p_id: "77777777-7777-4777-8777-777777777777",
+  });
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "取消課程", exact: true }).click();
+  await expect(page.locator(".lesson-feedback")).toContainText("從行事曆移除");
+});
+
+test("課程明細不允許作廢包含未分配預收款的整筆收款", async ({ page }) => {
+  const calls = await mock(page, true, {
+    credit: 160000,
+    allocatedCredit: true,
+    sharedCredit: true,
+  });
+  await openLesson(page);
+  await page.getByRole("button", { name: "作廢收款", exact: true }).click();
+  await expect(page.getByRole("radio")).toBeDisabled();
+  await expect(page.getByRole("button", { name: "確認作廢", exact: true })).toBeDisabled();
+  expect(calls.filter((c) => c.name === "void_record")).toHaveLength(0);
 });
 
 test("待收款可點整列開啟課程明細", async ({ page }) => {
