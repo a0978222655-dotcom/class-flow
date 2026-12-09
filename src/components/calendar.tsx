@@ -28,9 +28,11 @@ export function CalendarPage() {
     [from, setFrom] = useState(""),
     [to, setTo] = useState("");
   const small = useMedia("(max-width:760px)");
+  const isOnCalendar = (lesson: Lesson) =>
+    lesson.status === "scheduled" || lesson.status === "completed";
   const lessons = data.lessons.filter(
     (l) =>
-      (history || l.status !== "cancelled") &&
+      (history || isOnCalendar(l)) &&
       (!venue || l.venue_id === venue) &&
       (!status || l.status === status) &&
       [l.name, l.category, l.temporary_client].join(" ").includes(search) &&
@@ -48,7 +50,7 @@ export function CalendarPage() {
         <Button
           variant="secondary"
           onClick={() => {
-            if (history && status === "cancelled") setStatus("");
+            if (history && (status === "cancelled" || status === "rescheduled")) setStatus("");
             setHistory(!history);
           }}
         >
@@ -89,7 +91,7 @@ export function CalendarPage() {
         >
           <option value="">所有狀態</option>
           {Object.entries(statusLabels)
-            .filter(([k]) => history || k !== "cancelled")
+            .filter(([k]) => history || k === "scheduled" || k === "completed")
             .map(([k, v]) => (
               <option key={k} value={k}>
                 {v}
@@ -240,7 +242,7 @@ export function CalendarPage() {
                   minute: "2-digit",
                   hour12: false,
                 }}
-                events={lessons.map((l) => ({
+                events={lessons.filter(isOnCalendar).map((l) => ({
                   id: l.id,
                   title:
                     data.venues.find((v) => v.id === l.venue_id)?.name ??
@@ -248,28 +250,24 @@ export function CalendarPage() {
                   start: toLocalInput(l.starts_at),
                   end: toLocalInput(l.ends_at),
                   backgroundColor:
-                    l.status === "cancelled"
-                      ? "#a7b1c2"
-                      : (l.color ??
-                        data.venues.find((v) => v.id === l.venue_id)?.color ??
-                        "#3478f6"),
+                    l.color ??
+                    data.venues.find((v) => v.id === l.venue_id)?.color ??
+                    "#3478f6",
                   extendedProps: {
                     venue:
                       data.venues.find((v) => v.id === l.venue_id)?.name ?? "",
                     status: statusLabels[l.status],
                   },
                   textColor: contrastText(
-                    l.status === "cancelled"
-                      ? "#a7b1c2"
-                      : (l.color ??
-                          data.venues.find((v) => v.id === l.venue_id)?.color ??
-                          "#3469ef"),
+                    l.color ??
+                      data.venues.find((v) => v.id === l.venue_id)?.color ??
+                      "#3478f6",
                   ),
                 }))}
                 dateClick={(info) => setCreating(info.dateStr.slice(0, 16))}
                 eventClick={(info) =>
                   setDetail(
-                    data.lessons.find((l) => l.id === info.event.id) ?? null,
+                    data.lessons.find((l) => l.id === info.event.id && isOnCalendar(l)) ?? null,
                   )
                 }
                 eventContent={(info) => (
