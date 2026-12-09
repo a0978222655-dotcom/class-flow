@@ -819,6 +819,22 @@ fieldset {
   padding: 21px 22px;
   min-width: 0;
 }
+.metric-clickable {
+  width: 100%;
+  text-align: left;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+.metric-clickable:hover,
+.metric-clickable:focus-visible {
+  border-color: #8aacf5;
+  background: #f5f8ff;
+}
+.unpaid-summary {
+  margin: 0 0 12px;
+  color: #42516a;
+}
 .metric-top {
   display: flex;
   align-items: center;
@@ -1570,8 +1586,13 @@ body:has(dialog[open]) .global-toast {
   white-space: normal;
   font-size: 12px;
 }
-.calendar-event strong {
-  font-weight: 550;
+.fc .calendar-event > strong {
+  color: inherit;
+  font-weight: 650;
+}
+.fc .calendar-event > span {
+  color: inherit;
+  font-weight: 600;
 }
 .calendar-day-heading {
   display: flex;
@@ -1702,8 +1723,10 @@ body:has(dialog[open]) .global-toast {
   overflow-wrap: anywhere;
 }
 .qr-preview {
-  width: 130px;
-  height: 130px;
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  height: auto;
   object-fit: contain;
   border: 1px solid var(--line);
   border-radius: 8px;
