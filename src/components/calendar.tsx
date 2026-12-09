@@ -30,6 +30,7 @@ export function CalendarPage() {
   const small = useMedia("(max-width:760px)");
   const lessons = data.lessons.filter(
     (l) =>
+      (history || l.status !== "cancelled") &&
       (!venue || l.venue_id === venue) &&
       (!status || l.status === status) &&
       [l.name, l.category, l.temporary_client].join(" ").includes(search) &&
@@ -44,7 +45,13 @@ export function CalendarPage() {
         title="課程日曆"
         description="點選日期排課，點選課程查看。"
       >
-        <Button variant="secondary" onClick={() => setHistory(!history)}>
+        <Button
+          variant="secondary"
+          onClick={() => {
+            if (history && status === "cancelled") setStatus("");
+            setHistory(!history);
+          }}
+        >
           <ListFilter size={16} />
           {history ? "行事曆" : "歷史清單"}
         </Button>
@@ -81,11 +88,13 @@ export function CalendarPage() {
           onChange={(e) => setStatus(e.target.value)}
         >
           <option value="">所有狀態</option>
-          {Object.entries(statusLabels).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
+          {Object.entries(statusLabels)
+            .filter(([k]) => history || k !== "cancelled")
+            .map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
         </select>
         {history && (
           <>
