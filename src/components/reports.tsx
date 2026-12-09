@@ -194,13 +194,57 @@ export function ReportsPage() {
     [editing, setEditing] = useState<Expense | "new" | null>(null),
     [voiding, setVoiding] = useState<string | null>(null),
     [exportKind, setExportKind] = useState("summary"),
-    [imageBusy, setImageBusy] = useState(false);
+    [imageBusy, setImageBusy] = useState(false),
+    [showUnpaid, setShowUnpaid] = useState(false);
   const r = cashReport(data, from, to, venue),
     series = monthlySeries(data, to, venue, from),
     unpaid = dueRows(data, to).filter(
       (x) =>
         x.due >= from && x.due <= to && (!venue || x.lesson.venue_id === venue),
     );
+  const unpaidDetails = unpaid.length ? (
+    <div className="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>課程／日期</th>
+            <th>場地</th>
+            <th>付款對象</th>
+            <th>收款期限</th>
+            <th className="right">應收</th>
+            <th className="right">已收</th>
+            <th className="right">尚欠</th>
+          </tr>
+        </thead>
+        <tbody>
+          {unpaid.map((x) => (
+            <tr key={x.receivable.id}>
+              <td>
+                {x.lesson.name}
+                <small>{localDate(x.lesson.starts_at)}</small>
+              </td>
+              <td>
+                {data.venues.find((v) => v.id === x.lesson.venue_id)?.name ??
+                  "未指定"}
+              </td>
+              <td>
+                {data.payers.find((p) => p.id === x.receivable.payer_id)?.name ??
+                  "未指定"}
+              </td>
+              <td>{x.due}</td>
+              <td className="amount">{money(x.receivable.amount)}</td>
+              <td className="amount">
+                {money(x.receivable.amount - x.remaining)}
+              </td>
+              <td className="amount">{money(x.remaining)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  ) : (
+    <Empty title="期間沒有未收款" text="依所選收款期限計算。" />
+  );
   const expenses = data.expenses
     .filter(
       (e) =>
@@ -412,7 +456,8 @@ export function ReportsPage() {
         <Metric
           label="期間未收款項"
           value={money(r.outstanding)}
-          detail="依收款期限，計算至期間結束日"
+          detail="依收款期限，計算至期間結束日・點擊查看明細"
+          onClick={() => setShowUnpaid(true)}
           tone="orange"
           icon={<Clock3 size={18} />}
         />
@@ -525,29 +570,7 @@ export function ReportsPage() {
         </section>
       )}
       {tab === "unpaid" && (
-        <section className="panel table-scroll">
-          <table>
-            <thead>
-              <tr>
-                <th>課程</th>
-                <th>收款期限</th>
-                <th className="right">未收款</th>
-              </tr>
-            </thead>
-            <tbody>
-              {unpaid.map((x) => (
-                <tr key={x.lesson.id}>
-                  <td>{x.lesson.name}</td>
-                  <td>{x.due}</td>
-                  <td className="amount">{money(x.remaining)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {!unpaid.length && (
-            <Empty title="期間沒有未收款" text="依所選收款期限計算。" />
-          )}
-        </section>
+        <section className="panel">{unpaidDetails}</section>
       )}
       <details className="advanced-section export-panel">
         <summary>匯出報表</summary>
@@ -603,6 +626,21 @@ export function ReportsPage() {
           </Button>
         </div>
       </details>
+      {showUnpaid && (
+        <Modal
+          title="期間未收款項明細"
+          wide
+          onClose={() => setShowUnpaid(false)}
+        >
+          <p className="unpaid-summary">
+            {from} 至 {to} · {data.venues.find((v) => v.id === venue)?.name ?? "所有場地"}
+          </p>
+          <p className="unpaid-summary">
+            共 {unpaid.length} 筆 · 尚欠 {money(r.outstanding)}
+          </p>
+          {unpaidDetails}
+        </Modal>
+      )}
       {editing && (
         <ExpenseForm
           expense={editing === "new" ? undefined : editing}
