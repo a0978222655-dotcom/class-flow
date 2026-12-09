@@ -226,7 +226,10 @@ function RefundForm({
 export function PaymentRecordDetail({ paymentId, onClose }: { paymentId: string; onClose: () => void }) {
   const { data, run } = useApp();
   const [mode, setMode] = useState<"detail" | "refund" | "credit" | "void">("detail");
+  const [lessonId, setLessonId] = useState<string | null>(null);
+  const relatedLesson = data.lessons.find((l) => l.id === lessonId);
   const payment = data.payments.find((p) => p.id === paymentId);
+  if (relatedLesson) return <LessonDetail lesson={relatedLesson} onClose={() => setLessonId(null)} />;
   if (!payment) return <Modal title="收款明細" onClose={onClose}><Empty title="找不到收款紀錄" /></Modal>;
   if (mode === "refund" && !payment.voided_at) return <RefundForm payment={payment} onClose={() => setMode("detail")} />;
   if (mode === "credit" && !payment.voided_at) return <PaymentForm creditPayment={payment} onClose={() => setMode("detail")} />;
@@ -270,22 +273,17 @@ export function PaymentRecordDetail({ paymentId, onClose }: { paymentId: string;
         <h3>付款分配</h3>
         {data.payment_allocations
           .filter((a) => a.payment_id === payment.id)
-          .map((a) => (
-            <p key={a.id} className="notice-muted">
-              {
-                data.lessons.find(
-                  (l) =>
-                    l.id ===
-                    data.receivables.find((r) => r.id === a.receivable_id)
-                      ?.lesson_id,
-                )?.name
-              }{" "}
-              · {money(a.amount)}
-              {data.refunds.some((r) => r.allocation_id === a.id)
-                ? `（已退款 ${money(sum(data.refunds.filter((r) => r.allocation_id === a.id).map((r) => r.amount)))}）`
-                : ""}
-            </p>
-          ))}
+          .map((a) => {
+            const lesson = data.lessons.find((l) => l.id === data.receivables.find((r) => r.id === a.receivable_id)?.lesson_id);
+            return (
+              <p key={a.id} className="notice-muted">
+                {lesson ? <button type="button" className="text-btn" onClick={() => setLessonId(lesson.id)}>{lesson.name}</button> : "未指定課程"} · {money(a.amount)}
+                {data.refunds.some((r) => r.allocation_id === a.id)
+                  ? `（已退款 ${money(sum(data.refunds.filter((r) => r.allocation_id === a.id).map((r) => r.amount)))}）`
+                  : ""}
+              </p>
+            );
+          })}
       </section>
       <section className="form-section">
         <h3>退款紀錄</h3>
@@ -294,6 +292,7 @@ export function PaymentRecordDetail({ paymentId, onClose }: { paymentId: string;
         ))}
         {!data.refunds.some((r) => r.payment_id === payment.id) && <p className="notice-muted">尚無退款</p>}
       </section>
+      <Button variant="secondary" onClick={onClose}>返回明細清單</Button>
       {!payment.voided_at && (
         <div className="actions">
           {paymentCredit(data, payment.id) > 0 && (
