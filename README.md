@@ -254,3 +254,7 @@ npm.cmd run test:public:browser
 - 實體 iPhone／iPad／Android 主畫面安裝、Safari 手勢、原使用者密碼登入、重設密碼信送達、兩台實體裝置的即時通知仍須使用者確認；沒有代設密碼或要求重新註冊。
 - 原 Auth 帳號仍在、已驗證且未被封鎖，Supabase 專案健康運作。自動檢查曾回報不應公開的 `rls_auto_enable()` 已撤銷匿名及一般使用者執行權。交易 RPC 刻意只供登入者使用並檢查帳號；安全檢查列出的 authenticated SECURITY DEFINER 呼叫屬此設計。外洩密碼保護仍依 Supabase 帳號方案／後台設定，沒有變更原驗證方式。
 - 正式資料庫三份升級已執行，使用者不需重跑 SQL。前端修改需要重新部署；本次使用原 Sites 專案發佈，保留既有公開網址、Auth redirect 及 PWA。
+
+### Netlify 自動部署
+
+部署來源為 GitHub `main` 分支，建置指令 `npm run build`，靜態發布目錄 `out`，Node.js 22。於 Netlify 設定 `NEXT_PUBLIC_SUPABASE_URL` 與 `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`，變更環境變數後須重新建置。沿用原 Supabase 專案，並將新站的登入及密碼重設轉址加入 Auth Redirect URLs；原站設定先保留。部署完成後請驗證登入、歷史資料及課程收款操作。
