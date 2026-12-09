@@ -46,6 +46,10 @@ const tables = [
   "payment_methods",
   "expenses",
   "refunds",
+  "venue_categories",
+  "class_types",
+  "expense_categories",
+  "operation_requests",
 ];
 const results = await Promise.all(
   tables.map(async (table) => {

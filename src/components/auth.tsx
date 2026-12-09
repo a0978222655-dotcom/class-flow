@@ -14,17 +14,22 @@ import {
   Mail,
   Settings2,
 } from "lucide-react";
-import { configured, supabase, errorText } from "@/lib/supabase";
+import {
+  configured,
+  supabase,
+  errorText,
+  checkConnection,
+} from "@/lib/supabase";
 import { useApp } from "./provider";
 import { Button, Field } from "./ui";
 import { InstallAppButton } from "./pwa";
 const schema = z.object({
-  email: z.email("請輸入有效 Email"),
+  email: z.string().trim().pipe(z.email("請輸入有效 Email")),
   password: z.string(),
 });
 type AuthInput = z.infer<typeof schema>;
 export function Auth() {
-  const { user, ready } = useApp(),
+  const { user, ready, error: connectionError } = useApp(),
     router = useRouter();
   const [mode, setMode] = useState<"login" | "signup" | "forgot" | "reset">(
       "login",
@@ -32,6 +37,8 @@ export function Auth() {
     [busy, setBusy] = useState(false),
     [notice, setNotice] = useState(""),
     [error, setError] = useState("");
+  const [checking, setChecking] = useState(false),
+    [connection, setConnection] = useState("");
   const {
     register,
     handleSubmit,
@@ -226,6 +233,11 @@ export function Auth() {
               </div>
             </div>
           )}
+          {connectionError && (
+            <div className="error-box" role="alert">
+              {connectionError}
+            </div>
+          )}
           <form onSubmit={submit} className="stack">
             <Field label="Email">
               <input
@@ -304,6 +316,30 @@ export function Auth() {
               }
             </Button>
           </form>
+          <Button
+            type="button"
+            variant="ghost"
+            busy={checking}
+            onClick={async () => {
+              setChecking(true);
+              setConnection("");
+              try {
+                await checkConnection();
+                setConnection("雲端連線正常，可使用原帳號登入。");
+              } catch (e) {
+                setError(errorText(e));
+              } finally {
+                setChecking(false);
+              }
+            }}
+          >
+            重新檢查連線
+          </Button>
+          {connection && (
+            <p className="success-box" role="status">
+              {connection}
+            </p>
+          )}
           <div className="auth-switch">
             {mode === "login" ? (
               <>

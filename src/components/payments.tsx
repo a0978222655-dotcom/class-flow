@@ -4,7 +4,6 @@ import {
   Plus,
   FileImage,
   Search,
-  Wallet,
   Clock3,
   CircleCheck,
   RotateCcw,
@@ -26,6 +25,13 @@ import {
 import { cents, decimal, money, sum } from "@/lib/money";
 import { dateLabel, today } from "@/lib/dates";
 import { signedImage } from "@/lib/storage";
+import {
+  collectionSummary,
+  dueDate,
+  monthlyGroups,
+  settlementLabels,
+} from "@/lib/settlement";
+import { MonthlyCollection, type MonthlyGroup } from "./monthly-collection";
 const methods: Record<string, string> = {
   transfer: "銀行轉帳",
   cash: "現金",
@@ -223,12 +229,20 @@ export function PaymentsPage() {
     [to, setTo] = useState("");
   const matches = (name: string) =>
     name.toLowerCase().includes(search.toLowerCase());
+  const [venueFilter, setVenueFilter] = useState("");
+  const [settlementFilter, setSettlementFilter] = useState("");
   const rs = data.receivables.filter(
     (r) =>
       (!payer || r.payer_id === payer) &&
       data.lessons.some(
         (l) =>
           l.id === r.lesson_id &&
+          (!venueFilter || l.venue_id === venueFilter) &&
+          (!settlementFilter || l.settlement_type === settlementFilter) &&
+          (!from || dueDate(l, r) >= from) &&
+          (!to || dueDate(l, r) <= to) &&
+          !l.waived &&
+          l.status !== "rescheduled" &&
           matches(
             l.name +
               " " +
@@ -255,15 +269,18 @@ export function PaymentsPage() {
         (!to || i.created_at.slice(0, 10) <= to),
     )
     .sort((a, b) => b.created_at.localeCompare(a.created_at));
-  const allDue = sum(
-      data.receivables.filter((r) => r.recognized_on).map((r) => r.amount),
-    ),
-    paid = sum(data.payments.map((p) => paymentBalance(data, p.id))),
-    unpaid = sum(
-      data.receivables
-        .filter((r) => r.recognized_on)
-        .map((r) => Math.max(0, r.amount - allocated(data, r.id))),
-    );
+  const totals = collectionSummary(data);
+  const [venue, setVenue] = useState(""),
+    [settlement, setSettlement] = useState(""),
+    [monthly, setMonthly] = useState<MonthlyGroup | null>(null);
+  const groups = monthlyGroups(data).filter(
+    (g) =>
+      (!payer || g.payerId === payer) &&
+      (!from || g.due >= from) &&
+      (!to || g.due <= to) &&
+      (!venue || g.rows.some((x) => x.lesson.venue_id === venue)) &&
+      (!settlement || settlement === "monthly"),
+  );
   return (
     <>
       <PageTitle
@@ -280,40 +297,38 @@ export function PaymentsPage() {
           登記收款
         </Button>
       </PageTitle>
-      <div className="metrics">
+      <div className="metrics metrics-three">
         <Metric
-          label="累積已產生應收"
-          value={money(allDue)}
-          detail="依完成課程與取消費計算"
+          label="累積收款"
+          value={money(totals.total)}
+          detail="已收＋未收"
           icon={<Receipt size={18} />}
         />
         <Metric
-          label="累積實際收款"
-          value={money(paid)}
-          detail="已確認款項，扣除退款及作廢"
-          icon={<CircleCheck size={18} />}
+          label="已收款"
+          value={money(totals.paid)}
+          detail="實際收款扣除退款及作廢"
           tone="green"
+          icon={<CircleCheck size={18} />}
         />
         <Metric
-          label="目前尚未收款"
-          value={money(unpaid)}
-          detail="已產生應收，扣除已分配款項"
-          icon={<Clock3 size={18} />}
+          label="未收款"
+          value={money(totals.unpaid)}
+          detail="有效課程尚未收到的款項"
           tone="orange"
-        />
-        <Metric
-          label="未分配預收款"
-          value={money(
-            sum(data.payments.map((p) => paymentCredit(data, p.id))),
-          )}
-          detail="可再分配至此付款人的課程"
-          icon={<Wallet size={18} />}
-          tone="purple"
+          icon={<Clock3 size={18} />}
         />
       </div>
+      {data.payments.some(
+        (p) => !p.voided_at && paymentCredit(data, p.id) < 0,
+      ) && (
+        <div className="error-box" role="alert">
+          收款分配與退款餘額不一致，請核對財務異動；未更動原有帳目。
+        </div>
+      )}
       <div className="tabs">
         {[
-          ["receivables", "待收課程"],
+          ["receivables", "待收款"],
           ["payments", "收款紀錄"],
           ["invoices", "歷史帳單"],
           ["refunds", "退款紀錄"],
@@ -350,7 +365,7 @@ export function PaymentsPage() {
             </option>
           ))}
         </select>
-        {tab !== "receivables" && (
+        {
           <>
             <input
               type="date"
@@ -365,8 +380,67 @@ export function PaymentsPage() {
               onChange={(e) => setTo(e.target.value)}
             />
           </>
-        )}
+        }
       </div>
+      {tab === "receivables" && (
+        <div className="toolbar">
+          <select
+            aria-label="依場地篩選待收款"
+            value={venueFilter}
+            onChange={(e) => {
+              setVenueFilter(e.target.value);
+              setVenue(e.target.value);
+            }}
+          >
+            <option value="">所有場地</option>
+            {data.venues.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.name}
+              </option>
+            ))}
+          </select>
+          <select
+            aria-label="依結算方式篩選"
+            value={settlementFilter}
+            onChange={(e) => {
+              setSettlementFilter(e.target.value);
+              setSettlement(e.target.value);
+            }}
+          >
+            <option value="">所有結算方式</option>
+            {Object.entries(settlementLabels).map(([k, v]) => (
+              <option key={k} value={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+      {tab === "receivables" && groups.length > 0 && (
+        <section className="panel monthly-panel">
+          <div className="panel-header">
+            <h2>月結彙整</h2>
+          </div>
+          {groups.map((g) => (
+            <button
+              className="reminder-row"
+              key={g.id}
+              onClick={() => setMonthly(g)}
+            >
+              <span>
+                <strong>
+                  {data.payers.find((p) => p.id === g.payerId)?.name} ·{" "}
+                  {g.month}
+                </strong>
+                <small>
+                  {g.rows.length} 堂 · 期限 {g.due}
+                </small>
+              </span>
+              <strong>{money(g.remaining)}</strong>
+            </button>
+          ))}
+        </section>
+      )}
       <div className="panel table-scroll">
         {tab === "receivables" &&
           (rs.length ? (
@@ -375,7 +449,7 @@ export function PaymentsPage() {
                 <tr>
                   <th>課程</th>
                   <th>付款對象</th>
-                  <th>應收類型</th>
+                  <th>收款期限</th>
                   <th className="right">應收</th>
                   <th className="right">已收</th>
                   <th className="right">尚欠</th>
@@ -401,7 +475,7 @@ export function PaymentsPage() {
                       </td>
                       <td>
                         <Badge tone={r.recognized_on ? "orange" : "blue"}>
-                          {r.recognized_on ? "已產生應收" : "未完成／可預收"}
+                          {dueDate(l, r)}
                         </Badge>
                       </td>
                       <td className="amount">{money(r.amount)}</td>
@@ -762,6 +836,9 @@ export function PaymentsPage() {
             setPayment(null);
           }}
         />
+      )}
+      {monthly && (
+        <MonthlyCollection group={monthly} onClose={() => setMonthly(null)} />
       )}
     </>
   );

@@ -86,27 +86,51 @@ export function InvoicePictures({
 }
 export function InvoiceBuilder({
   lessonId,
+  payerId,
+  receivableIds,
+  dueOn,
+  initialTitle,
   onClose,
 }: {
   lessonId?: string;
+  payerId?: string;
+  receivableIds?: string[];
+  dueOn?: string;
+  initialTitle?: string;
   onClose: () => void;
 }) {
   const { data, profile, user, run, busy } = useApp();
   const [requestId] = useState(() => crypto.randomUUID());
   const lesson = data.lessons.find((l) => l.id === lessonId),
     initial = data.receivables.find((r) => r.lesson_id === lessonId);
-  const [payer, setPayer] = useState(lesson?.payer_id ?? ""),
+  const targetDates = data.lessons
+    .filter((l) =>
+      data.receivables.some(
+        (r) => r.lesson_id === l.id && receivableIds?.includes(r.id),
+      ),
+    )
+    .map((l) => localDate(l.starts_at))
+    .sort();
+  const [payer, setPayer] = useState(payerId ?? lesson?.payer_id ?? ""),
     [from, setFrom] = useState(
-      lesson ? localDate(lesson.starts_at) : rangeFor("month")[0],
+      lesson
+        ? localDate(lesson.starts_at)
+        : (targetDates[0] ?? rangeFor("month")[0]),
     ),
     [to, setTo] = useState(
-      lesson ? localDate(lesson.starts_at) : rangeFor("month")[1],
+      lesson
+        ? localDate(lesson.starts_at)
+        : (targetDates.at(-1) ?? rangeFor("month")[1]),
     );
   const [student, setStudent] = useState(""),
     [organization, setOrganization] = useState(""),
-    [selected, setSelected] = useState<string[]>(initial ? [initial.id] : []),
-    [title, setTitle] = useState(lesson?.name ?? "課程月結收款通知"),
-    [due, setDue] = useState(today()),
+    [selected, setSelected] = useState<string[]>(
+      initial ? [initial.id] : (receivableIds ?? []),
+    ),
+    [title, setTitle] = useState(
+      initialTitle ?? lesson?.name ?? "課程月結收款通知",
+    ),
+    [due, setDue] = useState(dueOn ?? lesson?.due_date ?? today()),
     [notes, setNotes] = useState(""),
     [bankId, setBankId] = useState(
       data.payment_methods.find((m) => m.is_default && !m.archived)?.id ?? "",
@@ -276,38 +300,43 @@ export function InvoiceBuilder({
               required
             />
           </Field>
-          <Field label="學生篩選">
-            <select
-              value={student}
-              onChange={(e) => {
-                setStudent(e.target.value);
-                setSelected([]);
-              }}
-            >
-              <option value="">所有學生</option>
-              {data.students.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <Field label="合作單位篩選">
-            <select
-              value={organization}
-              onChange={(e) => {
-                setOrganization(e.target.value);
-                setSelected([]);
-              }}
-            >
-              <option value="">所有單位</option>
-              {data.organizations.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.name}
-                </option>
-              ))}
-            </select>
-          </Field>
+          <details className="advanced-section span-2">
+            <summary>舊學生與合作單位篩選</summary>
+            <div className="form-grid">
+              <Field label="學生篩選">
+                <select
+                  value={student}
+                  onChange={(e) => {
+                    setStudent(e.target.value);
+                    setSelected([]);
+                  }}
+                >
+                  <option value="">所有學生</option>
+                  {data.students.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field label="合作單位篩選">
+                <select
+                  value={organization}
+                  onChange={(e) => {
+                    setOrganization(e.target.value);
+                    setSelected([]);
+                  }}
+                >
+                  <option value="">所有單位</option>
+                  {data.organizations.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+          </details>
           <Field label="收款銀行">
             <select value={bankId} onChange={(e) => setBankId(e.target.value)}>
               <option value="">暫不附銀行資料</option>

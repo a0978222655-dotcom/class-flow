@@ -1,4 +1,18 @@
 export type ID = string;
+export type Settlement = "prepaid" | "daily" | "monthly";
+export interface SettlementDefaults {
+  default_settlement?: Settlement;
+  due_days?: number;
+  monthly_day?: number;
+  monthly_months?: number;
+  reminder_days?: number;
+}
+export interface CatalogItem extends RecordBase {
+  name: string;
+  sort_order: number;
+  is_active: boolean;
+  legacy_kind?: string;
+}
 export type Billing = "hourly" | "session" | "person" | "organization";
 export type LessonStatus =
   "scheduled" | "completed" | "cancelled" | "rescheduled";
@@ -14,7 +28,7 @@ export interface Profile {
   phone: string;
   default_rate: number;
 }
-export interface Payer extends RecordBase {
+export interface Payer extends RecordBase, SettlementDefaults {
   name: string;
   kind: "person" | "organization";
   contact: string;
@@ -28,7 +42,8 @@ export interface Organization extends RecordBase {
   payer_id: ID | null;
   archived: boolean;
 }
-export interface Venue extends RecordBase {
+export interface Venue extends RecordBase, SettlementDefaults {
+  category_id?: ID | null;
   name: string;
   kind: "community" | "center" | "studio" | "other";
   city: string;
@@ -63,6 +78,12 @@ export interface StudentPayer extends RecordBase {
   payer_id: ID;
 }
 export interface Lesson extends RecordBase {
+  course_kind?: "mat" | "equipment" | null;
+  class_type_id?: ID | null;
+  color?: string | null;
+  settlement_type?: Settlement | null;
+  due_date?: string | null;
+  reminder_date?: string | null;
   name: string;
   category: string;
   kind: "individual" | "group" | "organization";
@@ -182,6 +203,9 @@ export interface RecurrenceRule extends RecordBase {
   until_date: string;
 }
 export interface DataSet {
+  venue_categories: CatalogItem[];
+  class_types: CatalogItem[];
+  expense_categories: CatalogItem[];
   venues: Venue[];
   students: Student[];
   payers: Payer[];
@@ -201,6 +225,9 @@ export interface DataSet {
   recurrence_rules: RecurrenceRule[];
 }
 export const emptyData: DataSet = {
+  venue_categories: [],
+  class_types: [],
+  expense_categories: [],
   venues: [],
   students: [],
   payers: [],

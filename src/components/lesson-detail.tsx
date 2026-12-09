@@ -13,6 +13,7 @@ import {
 import type { Lesson } from "@/lib/types";
 import { dateLabel, timeLabel } from "@/lib/dates";
 import { useClock } from "@/lib/hooks";
+import { courseKindLabels, dueDate, settlementLabels } from "@/lib/settlement";
 import { lessonPaid, paymentCredit } from "@/lib/finance";
 import { money, sum } from "@/lib/money";
 import { useApp, rpc } from "./provider";
@@ -253,12 +254,10 @@ export function LessonDetail({
           }
         >
           {lesson.waived
-            ? "已免收"
+            ? "免收"
             : paid >= lesson.teacher_due
               ? "已收款"
-              : paid > 0
-                ? "部分收款"
-                : "未收款"}
+              : "未收款"}
         </Badge>
       </div>
       {!lesson.payer_id && (
@@ -288,23 +287,33 @@ export function LessonDetail({
             data.payers.find((p) => p.id === lesson.payer_id)?.name ?? "未指定",
           ],
           [
-            "合作單位",
-            data.organizations.find((o) => o.id === lesson.organization_id)
-              ?.name ?? "未指定",
+            "結算方式",
+            lesson.settlement_type
+              ? settlementLabels[lesson.settlement_type]
+              : "原有課程",
+          ],
+          [
+            "收款期限",
+            dueDate(
+              lesson,
+              data.receivables.find((r) => r.lesson_id === lesson.id),
+            ),
           ],
           [
             "計費方式",
             `${billingLabels[lesson.billing]} · ${money(lesson.unit_price)}`,
           ],
-          ["課程種類", lesson.category || "未指定"],
-          ["臨時授課對象", lesson.temporary_client || "無"],
           [
-            "收款模式",
-            lesson.collection === "agency"
-              ? "工作室代收後匯入分潤"
-              : "老師自行收款",
+            "課程種類",
+            lesson.course_kind
+              ? courseKindLabels[lesson.course_kind]
+              : lesson.category || "未分類",
           ],
-          ["預計現金成本", money(lesson.cash_cost)],
+          [
+            "課程類型",
+            data.class_types.find((t) => t.id === lesson.class_type_id)?.name ??
+              "原課程類型",
+          ],
         ].map(([label, value]) => (
           <div className="detail-item" key={label}>
             <small>{label}</small>
@@ -314,94 +323,116 @@ export function LessonDetail({
       </div>
       <div className="detail-summary">
         <div>
-          <small>老師應收</small>
+          <small>課程金額</small>
           <strong>{money(lesson.teacher_due)}</strong>
         </div>
         <div>
-          <small>已實際收到</small>
+          <small>已收款</small>
           <strong>{money(paid)}</strong>
         </div>
         <div>
-          <small>尚未收款</small>
+          <small>未收款</small>
           <strong style={{ color: "#c9954b" }}>
             {money(Math.max(0, lesson.teacher_due - paid))}
           </strong>
         </div>
       </div>
-      <h3>學生與出席</h3>
-      <div className="attendees">
-        {attendees.map((a) => (
-          <div className="attendee" key={a.id}>
-            <span>
-              {data.students.find((s) => s.id === a.student_id)?.name ?? "學生"}
-            </span>
-            <span style={{ marginLeft: "auto" }}>
-              <Badge
-                tone={
-                  a.attendance === "present"
-                    ? "green"
-                    : a.attendance === "absent"
-                      ? "gray"
-                      : "blue"
-                }
-              >
-                {
-                  { pending: "待點名", present: "出席", absent: "缺席" }[
-                    a.attendance
-                  ]
-                }
-              </Badge>
-            </span>
-            <small className="muted">{a.billable ? "計費" : "不計費"}</small>
+      {attendees.length > 0 && (
+        <details className="advanced-section">
+          <summary>原學生名單與出席</summary>
+          <div className="attendees">
+            {attendees.map((a) => (
+              <div className="attendee" key={a.id}>
+                <span>
+                  {data.students.find((s) => s.id === a.student_id)?.name ??
+                    "學生"}
+                </span>
+                <span style={{ marginLeft: "auto" }}>
+                  <Badge
+                    tone={
+                      a.attendance === "present"
+                        ? "green"
+                        : a.attendance === "absent"
+                          ? "gray"
+                          : "blue"
+                    }
+                  >
+                    {
+                      { pending: "待點名", present: "出席", absent: "缺席" }[
+                        a.attendance
+                      ]
+                    }
+                  </Badge>
+                </span>
+                <small className="muted">
+                  {a.billable ? "計費" : "不計費"}
+                </small>
+              </div>
+            ))}
+            {!attendees.length && (
+              <p className="notice-muted">此課程未建立個別學生名單。</p>
+            )}
           </div>
-        ))}
-        {!attendees.length && (
-          <p className="notice-muted">此課程未建立個別學生名單。</p>
-        )}
-      </div>
-      <section className="form-section">
-        <h3>課程備註</h3>
-        <p className="notice-muted" style={{ whiteSpace: "pre-wrap" }}>
-          {lesson.notes || "尚無備註"}
+        </details>
+      )}
+      {lesson.notes && (
+        <section className="form-section">
+          <h3>課程備註</h3>
+          <p className="notice-muted" style={{ whiteSpace: "pre-wrap" }}>
+            {lesson.notes || "尚無備註"}
+          </p>
+        </section>
+      )}
+      <details className="advanced-section">
+        <summary>歷史異動與原有設定</summary>
+        <section>
+          <h3 style={{ display: "flex", alignItems: "center", gap: 7 }}>
+            <History size={17} />
+            歷史異動
+          </h3>
+          <div className="history-list">
+            {logs.map((l) => (
+              <div key={l.id} className="history-item">
+                <span>
+                  {l.entity === "lesson_attendees" ? "出席紀錄" : "課程資料"} ·{" "}
+                  {l.action === "INSERT" ? "建立" : "更新"}
+                </span>
+                <small>
+                  {new Date(l.created_at).toLocaleString("zh-TW", {
+                    timeZone: "Asia/Taipei",
+                  })}
+                </small>
+                <details>
+                  <summary>查看異動內容</summary>
+                  <pre
+                    style={{
+                      fontSize: 10,
+                      whiteSpace: "pre-wrap",
+                      overflowWrap: "anywhere",
+                    }}
+                  >
+                    {JSON.stringify(
+                      { 變更前: l.before_data, 變更後: l.after_data },
+                      null,
+                      2,
+                    )}
+                  </pre>
+                </details>
+              </div>
+            ))}
+          </div>
+        </section>
+        <p>
+          合作單位：
+          {data.organizations.find((o) => o.id === lesson.organization_id)
+            ?.name ?? "無"}{" "}
+          · 原授課對象：{lesson.temporary_client || "無"}
         </p>
-      </section>
-      <section className="form-section">
-        <h3 style={{ display: "flex", alignItems: "center", gap: 7 }}>
-          <History size={17} />
-          歷史異動
-        </h3>
-        <div className="history-list">
-          {logs.map((l) => (
-            <div key={l.id} className="history-item">
-              <span>
-                {l.entity === "lesson_attendees" ? "出席紀錄" : "課程資料"} ·{" "}
-                {l.action === "INSERT" ? "建立" : "更新"}
-              </span>
-              <small>
-                {new Date(l.created_at).toLocaleString("zh-TW", {
-                  timeZone: "Asia/Taipei",
-                })}
-              </small>
-              <details>
-                <summary>查看異動內容</summary>
-                <pre
-                  style={{
-                    fontSize: 10,
-                    whiteSpace: "pre-wrap",
-                    overflowWrap: "anywhere",
-                  }}
-                >
-                  {JSON.stringify(
-                    { 變更前: l.before_data, 變更後: l.after_data },
-                    null,
-                    2,
-                  )}
-                </pre>
-              </details>
-            </div>
-          ))}
-        </div>
-      </section>
+        <p>
+          課程成本：{money(lesson.cash_cost)} ·{" "}
+          {lesson.collection === "agency" ? "工作室代收" : "自行收款"}
+        </p>
+      </details>
       {lesson.recurrence_id && (
         <p className="notice-muted">
           <CalendarDays size={13} style={{ display: "inline" }} />{" "}

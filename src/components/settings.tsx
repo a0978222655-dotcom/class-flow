@@ -15,6 +15,7 @@ import { uploadImage, signedImage } from "@/lib/storage";
 import { useApp, rpc } from "./provider";
 import { Modal, Field, Button, PageTitle, Badge, Empty } from "./ui";
 import { InstallAppCard } from "./pwa";
+import { CatalogSettings } from "./catalog-settings";
 function PrivateQr({ path }: { path: string }) {
   const { notify } = useApp(),
     [url, setUrl] = useState("");
@@ -180,7 +181,7 @@ export function SettingsPage() {
     <>
       <PageTitle
         eyebrow="MAKE IT YOURS"
-        title="個人設定"
+        title="設定"
         description="一點個人化，讓工作更順心。"
       />
       <div className="settings-grid">
@@ -324,6 +325,7 @@ export function SettingsPage() {
           </div>
         </section>
       </div>
+      <CatalogSettings />
       <InstallAppCard />
       {bank && (
         <BankEditor

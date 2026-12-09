@@ -7,6 +7,7 @@ export const metadata: Metadata = {
   description:
     "每一堂課，每一筆收入，都井然有序。個人老師與教練的私人雲端工作空間。",
   applicationName: "ClassFlow",
+  other: { "classflow-version": "2.0.0" },
   appleWebApp: { capable: true, title: "ClassFlow", statusBarStyle: "default" },
   formatDetection: { telephone: false },
   icons: {

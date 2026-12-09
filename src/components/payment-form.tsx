@@ -10,6 +10,9 @@ import { useApp, rpc } from "./provider";
 import { Button, Field, Modal, Badge } from "./ui";
 import { LessonPayer } from "./lesson-payer";
 interface PaymentFormProps {
+  receivableIds?: string[];
+  payerId?: string;
+  title?: string;
   lessonId?: string;
   creditPayment?: Payment;
   onClose: () => void;
@@ -23,6 +26,9 @@ export function PaymentForm(props: PaymentFormProps) {
 }
 function PaymentEditor({
   lessonId,
+  receivableIds,
+  payerId,
+  title,
   creditPayment: incomingCredit,
   onClose,
 }: PaymentFormProps) {
@@ -36,21 +42,29 @@ function PaymentEditor({
   const verification = useRef<((d: DataSet) => boolean) | null>(null);
   const lesson = data.lessons.find((l) => l.id === lessonId),
     target = data.receivables.find((r) => r.lesson_id === lessonId);
+  const targets = target
+    ? [target]
+    : data.receivables.filter((r) => receivableIds?.includes(r.id));
   const [payer, setPayer] = useState(
-      creditPayment?.payer_id ?? lesson?.payer_id ?? "",
+      creditPayment?.payer_id ?? payerId ?? lesson?.payer_id ?? "",
     ),
     [amount, setAmount] = useState(
-      target
-        ? decimal(Math.max(0, target.amount - allocated(data, target.id)))
+      targets.length
+        ? decimal(
+            sum(
+              targets.map((r) => Math.max(0, r.amount - allocated(data, r.id))),
+            ),
+          )
         : "",
     ),
     [allocations, setAllocations] = useState<Record<string, string>>(
-      target
-        ? {
-            [target.id]: decimal(
-              Math.max(0, target.amount - allocated(data, target.id)),
-            ),
-          }
+      targets.length
+        ? Object.fromEntries(
+            targets.map((r) => [
+              r.id,
+              decimal(Math.max(0, r.amount - allocated(data, r.id))),
+            ]),
+          )
         : {},
     ),
     [error, setError] = useState("");
@@ -61,11 +75,16 @@ function PaymentEditor({
       p.payer_id === payer && !p.voided_at && paymentCredit(data, p.id) > 0,
   );
   const rs = data.receivables
-    .filter((r) => r.payer_id === payer && r.amount > allocated(data, r.id))
+    .filter(
+      (r) =>
+        r.payer_id === payer &&
+        r.amount > allocated(data, r.id) &&
+        (!receivableIds || receivableIds.includes(r.id)),
+    )
     .sort((a, b) => {
       const la = data.lessons.find((l) => l.id === a.lesson_id)!,
         lb = data.lessons.find((l) => l.id === b.lesson_id)!;
-      return la.starts_at.localeCompare(lb.starts_at);
+      return Date.parse(la.starts_at) - Date.parse(lb.starts_at);
     });
   let selected = 0;
   try {
@@ -148,7 +167,8 @@ function PaymentEditor({
       const ok = await run(
         async () => {
           if (creditPayment)
-            return rpc("allocate_credit", {
+            return rpc("allocate_credit_v2", {
+              p_request_id: id.current,
               p_payment_id: creditPayment.id,
               p_allocations: items,
             });
@@ -198,7 +218,7 @@ function PaymentEditor({
   };
   return (
     <Modal
-      title={creditPayment ? "分配既有預收款" : "登記一筆收款"}
+      title={creditPayment ? "分配既有預收款" : (title ?? "登記一筆收款")}
       wide
       onClose={onClose}
     >
@@ -233,21 +253,19 @@ function PaymentEditor({
                             return 0;
                           }
                         })();
-                    setAllocations(
-                      target && target.payer_id === payer
-                        ? {
-                            [target.id]: decimal(
-                              Math.min(
-                                available,
-                                Math.max(
-                                  0,
-                                  target.amount - allocated(data, target.id),
-                                ),
-                              ),
-                            ),
-                          }
-                        : {},
-                    );
+                    let left = available;
+                    const next: Record<string, string> = {};
+                    for (const r of targets.filter(
+                      (r) => r.payer_id === payer,
+                    )) {
+                      const take = Math.min(
+                        left,
+                        Math.max(0, r.amount - allocated(data, r.id)),
+                      );
+                      if (take > 0) next[r.id] = decimal(take);
+                      left -= take;
+                    }
+                    setAllocations(next);
                   }}
                 >
                   <option value="">新增一筆實際收款（含預收）</option>
@@ -270,7 +288,7 @@ function PaymentEditor({
             <Field label="付款人 *">
               <select
                 value={payer}
-                disabled={!!creditPayment || !!lessonId}
+                disabled={!!creditPayment || !!lessonId || !!payerId}
                 onChange={(e) => {
                   setPayer(e.target.value);
                   setAllocations({});

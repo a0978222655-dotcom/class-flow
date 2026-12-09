@@ -114,6 +114,7 @@ function fixtures() {
   };
 }
 interface MockOptions {
+  venue?: Record<string, unknown>;
   lesson?: Record<string, unknown>;
   saveError?: string;
   conflictOnce?: boolean;
@@ -127,6 +128,8 @@ interface MockOptions {
   paymentLostResponse?: boolean;
   failReadAfterPayment?: boolean;
   extraLessons?: number;
+  monthly?: boolean;
+  failWorkspace?: boolean;
 }
 async function mock(
   page: Page,
@@ -137,6 +140,72 @@ async function mock(
     string,
     Record<string, unknown>[]
   >;
+  state.class_types = [
+    {
+      id: "88888888-8888-4888-8888-888888888888",
+      user_id: uid,
+      name: "團體課程",
+      legacy_kind: "group",
+      sort_order: 1,
+      is_active: true,
+    },
+    {
+      id: "88888888-8888-4888-8888-888888888889",
+      user_id: uid,
+      name: "一對一",
+      legacy_kind: "individual",
+      sort_order: 2,
+      is_active: true,
+    },
+  ];
+  state.venue_categories = [
+    {
+      id: "99999999-9999-4999-8999-999999999999",
+      user_id: uid,
+      name: "體育中心",
+      legacy_kind: "center",
+      sort_order: 1,
+      is_active: true,
+    },
+  ];
+  Object.assign(state.venues[0], {
+    default_settlement: "prepaid",
+    due_days: 5,
+    reminder_days: 3,
+    monthly_day: 5,
+    monthly_months: 1,
+    ...options.venue,
+  });
+  if (options.monthly) {
+    const original = state.lessons[0];
+    state.lessons = [];
+    state.receivables = [];
+    for (let i = 1; i <= 10; i++) {
+      const id = crypto.randomUUID();
+      state.lessons.push({
+        ...original,
+        id,
+        name: "月結測試課程 " + i,
+        starts_at: "2025-12-" + String(i).padStart(2, "0") + "T09:00:00+08:00",
+        ends_at: "2025-12-" + String(i).padStart(2, "0") + "T10:00:00+08:00",
+        unit_price: 50000,
+        teacher_due: 50000,
+        gross: 50000,
+        status: "scheduled",
+        settlement_type: "monthly",
+        due_date: "2026-01-05",
+        reminder_date: "2026-01-02",
+      });
+      state.receivables.push({
+        id: crypto.randomUUID(),
+        user_id: uid,
+        lesson_id: id,
+        payer_id: payer,
+        amount: 50000,
+        recognized_on: null,
+      });
+    }
+  }
   if (options.lesson) Object.assign(state.lessons[0], options.lesson);
   for (let i = 1; i <= (options.extraLessons ?? 0); i++) {
     const first = state.lessons[0];
@@ -234,10 +303,15 @@ async function mock(
       });
     const rpcName = url.pathname.split("/rpc/")[1];
     if (rpcName === "get_workspace") {
+      if (options.failWorkspace)
+        return route.fulfill({
+          status: 503,
+          json: { message: "Failed to fetch" },
+        });
       if (
         options.failReadAfterPayment &&
         calls.some((c) =>
-          ["record_payment", "allocate_credit"].includes(c.name),
+          ["record_payment", "allocate_credit_v2"].includes(c.name),
         )
       )
         return route.fulfill({
@@ -258,6 +332,157 @@ async function mock(
     if (rpcName) {
       const args = request.postDataJSON();
       calls.push({ name: rpcName, args });
+      if (rpcName === "save_course") {
+        if (options.saveError)
+          return route.fulfill({
+            status: 400,
+            json: { code: "P0001", message: options.saveError },
+          });
+        const info = args.p_data as Record<string, unknown>,
+          id = String(args.p_lesson_id);
+        let current = state.lessons.find((l) => l.id === id);
+        const selectedVenue = state.venues.find((v) => v.id === info.venue_id);
+        let pid = info.payer_id || selectedVenue?.payer_id;
+        if (!pid && selectedVenue) {
+          pid = crypto.randomUUID();
+          state.payers.push({
+            id: pid,
+            user_id: uid,
+            name: selectedVenue.name,
+            kind: "organization",
+            archived: false,
+            notes: "",
+            contact: "",
+          });
+          selectedVenue.payer_id = pid;
+        }
+        const unit = Number(info.unit_price),
+          duration =
+            (Date.parse(String(info.ends_at)) -
+              Date.parse(String(info.starts_at))) /
+            3600000;
+        const amount =
+          info.payment_status === "waived"
+            ? 0
+            : info.status === "cancelled"
+              ? Number(info.cancellation_fee)
+              : info.billing === "hourly" || info.billing === "organization"
+                ? Math.round(unit * duration)
+                : info.billing === "person"
+                  ? unit * Number(info.headcount)
+                  : unit;
+        if (!current) {
+          current = { id, user_id: uid, version: 0 };
+          state.lessons.push(current);
+        }
+        Object.assign(current, info, {
+          payer_id: pid ?? null,
+          version: Number(current.version) + 1,
+          teacher_due: amount,
+          gross: amount,
+          cash_cost: 0,
+        });
+        let r = state.receivables.find((r) => r.lesson_id === id);
+        if (!r) {
+          r = { id: crypto.randomUUID(), lesson_id: id, user_id: uid };
+          state.receivables.push(r);
+        }
+        Object.assign(r, {
+          payer_id: pid ?? null,
+          amount,
+          recognized_on:
+            info.status === "completed"
+              ? String(info.ends_at).slice(0, 10)
+              : null,
+        });
+        const received = state.payment_allocations
+          .filter((a) => a.receivable_id === r.id)
+          .reduce((n, a) => n + Number(a.amount), 0);
+        const remaining = amount - received;
+        if (
+          info.payment_status === "paid" &&
+          remaining > 0 &&
+          !state.payments.some((p) => p.id === args.p_payment_id)
+        ) {
+          state.payments.push({
+            id: args.p_payment_id,
+            user_id: uid,
+            payer_id: pid,
+            amount: remaining,
+            paid_on: args.p_paid_on,
+            method: args.p_method,
+            voided_at: null,
+            notes: "",
+          });
+          state.payment_allocations.push({
+            id: crypto.randomUUID(),
+            user_id: uid,
+            payment_id: args.p_payment_id,
+            receivable_id: r.id,
+            amount: remaining,
+            allocated_on: args.p_paid_on,
+          });
+        }
+        return route.fulfill({ json: id });
+      }
+      if (rpcName === "save_venue") {
+        const info = args.p_data;
+        let current = state.venues.find((v) => v.id === args.p_id);
+        if (!current) {
+          current = { id: args.p_id, user_id: uid };
+          state.venues.push(current);
+        }
+        Object.assign(current, info);
+        if (!current.payer_id) {
+          const p = {
+            id: crypto.randomUUID(),
+            user_id: uid,
+            name: current.name,
+            kind: "organization",
+            archived: false,
+          };
+          state.payers.push(p);
+          current.payer_id = p.id;
+        }
+        return route.fulfill({ json: args.p_id });
+      }
+      if (
+        rpcName === "create_invoice" &&
+        !state.invoices.some((i) => i.id === args.p_id)
+      ) {
+        const selected = state.receivables.filter((r) =>
+          args.p_receivable_ids.includes(r.id),
+        );
+        state.invoices.push({
+          id: args.p_id,
+          user_id: uid,
+          number: "CF-TEST",
+          title: args.p_title,
+          payer_id: args.p_payer_id,
+          due_on: args.p_due_on,
+          total: selected.reduce((s, r) => s + Number(r.amount), 0),
+          teacher_name: "測試教練",
+          payer_name: state.payers.find((p) => p.id === args.p_payer_id)?.name,
+          bank_snapshot: null,
+          notes: args.p_notes,
+          created_at: new Date().toISOString(),
+          voided_at: null,
+        });
+        for (const r of selected) {
+          const l = state.lessons.find((l) => l.id === r.lesson_id)!;
+          state.invoice_items.push({
+            id: crypto.randomUUID(),
+            user_id: uid,
+            invoice_id: args.p_id,
+            receivable_id: r.id,
+            lesson_id: l.id,
+            description: l.name,
+            starts_at: l.starts_at,
+            minutes: 60,
+            amount: r.amount,
+          });
+        }
+      }
       if (rpcName === "save_lesson") {
         await options.gate;
         const current = state.lessons.find((l) => l.id === args.p_id);
@@ -324,7 +549,7 @@ async function mock(
             allocated_on: args.p_paid_on,
           });
       }
-      if (rpcName === "allocate_credit")
+      if (rpcName === "allocate_credit_v2")
         for (const a of args.p_allocations)
           state.payment_allocations.push({
             id: crypto.randomUUID(),
@@ -334,7 +559,7 @@ async function mock(
           });
       if (
         options.paymentLostResponse &&
-        ["record_payment", "allocate_credit"].includes(rpcName)
+        ["record_payment", "allocate_credit_v2"].includes(rpcName)
       )
         return route.fulfill({
           status: 503,
@@ -343,13 +568,21 @@ async function mock(
       return route.fulfill({ json: args.p_id ?? args.p_request_id ?? null });
     }
     const table = url.pathname.split("/rest/v1/")[1];
-    if (request.method() === "POST" && table === "payers") {
+    if (
+      request.method() === "POST" &&
+      [
+        "payers",
+        "class_types",
+        "venue_categories",
+        "expense_categories",
+      ].includes(table)
+    ) {
       const record = request.postDataJSON();
-      calls.push({ name: "table:payers", args: record });
-      const existing = state.payers.find((p) => p.id === record.id);
+      calls.push({ name: "table:" + table, args: record });
+      const existing = state[table].find((p) => p.id === record.id);
       if (existing) Object.assign(existing, record);
       else
-        state.payers.push({
+        state[table].push({
           contact: "",
           notes: "",
           archived: false,
@@ -371,6 +604,218 @@ async function noOverflow(page: Page) {
     ),
   ).toBe(true);
 }
+test("V2 平板首頁僅三項指標與六個導覽，月曆使用五週與場地色", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await mock(page);
+  await page.goto("/dashboard/");
+  await expect(page.locator(".metric")).toHaveCount(3);
+  await expect(page.locator("aside nav a")).toHaveCount(6);
+  await expect(page.locator("aside nav")).not.toContainText("學生");
+  await expect(page.getByText("獨立教練", { exact: true })).toHaveCount(0);
+  await page.screenshot({ path: ".qa/v2-overview-tablet.png", fullPage: true });
+  await page.goto("/calendar/");
+  await expect(page.locator(".fc-dayGridMonth-view")).toBeVisible();
+  // December 2026 starts on Tuesday and fits five Monday-first weeks.
+  await expect(
+    page.locator(".fc-daygrid-body > table > tbody > tr"),
+  ).toHaveCount(5);
+  const event = page.locator(".fc-daygrid-event").first();
+  await expect(event).toBeVisible();
+  await expect(event).toHaveCSS("background-color", "rgb(70, 167, 142)");
+  await noOverflow(page);
+  await page.screenshot({ path: ".qa/v2-calendar-tablet.png", fullPage: true });
+});
+
+test("V2 新課程直接預收500，繼承場地規則，一次交易儲存並可完成而不重複入帳", async ({
+  page,
+}) => {
+  const calls = await mock(page, true, {
+    venue: {
+      billing: "session",
+      default_session_rate: 50000,
+      default_minutes: 60,
+    },
+  });
+  await page.goto("/calendar/");
+  await page.getByRole("button", { name: "新增課程", exact: true }).click();
+  await page.getByLabel("課程日期 *", { exact: true }).fill("2026-01-20");
+  await page
+    .getByRole("combobox", { name: "授課場地", exact: true })
+    .selectOption(venue);
+  await expect(page.getByLabel("每堂費用（NT$）*")).toHaveValue("500.00");
+  await expect(page.getByLabel("收款期限", { exact: true })).toHaveValue(
+    "2026-01-15",
+  );
+  await page
+    .getByRole("combobox", { name: "收款狀態", exact: true })
+    .selectOption("paid");
+  await page.getByLabel("實際收款日期 *").fill("2026-01-15");
+  await page.getByRole("checkbox", { name: /已實際收到/ }).check();
+  await page.getByRole("button", { name: "儲存課程", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const writes = calls.filter((c) => c.name === "save_course");
+  expect(writes).toHaveLength(1);
+  expect(writes[0].args.p_paid_on).toBe("2026-01-15");
+  expect(writes[0].args.p_data).toMatchObject({
+    payer_id: payer,
+    color: null,
+    payment_status: "paid",
+    status: "scheduled",
+    unit_price: 50000,
+  });
+  expect(calls.filter((c) => c.name === "record_payment")).toHaveLength(0);
+  await page.getByRole("button", { name: "歷史清單", exact: true }).click();
+  await page
+    .getByRole("button", { name: "測試體育中心｜墊上", exact: true })
+    .click();
+  await page.getByRole("button", { name: "標記完成", exact: true }).click();
+  await expect(
+    page.locator(".modal-body").getByText("已完成", { exact: true }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "關閉視窗", exact: true }).click();
+  await page.goto("/payments/");
+  await page.getByRole("button", { name: "收款紀錄", exact: true }).click();
+  await expect(page.locator(".table-scroll tbody tr")).toHaveCount(1);
+  await expect(page.locator(".table-scroll tbody")).toContainText("$500");
+});
+
+test("V2 月結十堂500產生5000帳單，整月收款只有一筆與十筆分配", async ({
+  page,
+}) => {
+  const calls = await mock(page, true, { monthly: true });
+  await page.goto("/payments/");
+  await page.locator(".monthly-panel .reminder-row").click();
+  await expect(page.locator(".modal-body tbody tr")).toHaveCount(10);
+  await expect(page.locator(".modal-footer")).toContainText("$5,000");
+  await page.getByRole("button", { name: "建立月結帳單" }).click();
+  await expect(page.getByLabel("繳款期限 *")).toHaveValue("2026-01-05");
+  await page.getByRole("button", { name: "儲存帳單" }).click();
+  await expect(page.getByRole("dialog")).toContainText("CF-TEST");
+  await page
+    .getByRole("dialog")
+    .getByRole("button", { name: "關閉", exact: true })
+    .click();
+  const invoice = calls.find((c) => c.name === "create_invoice")!;
+  expect(invoice.args.p_receivable_ids).toHaveLength(10);
+  expect(invoice.args.p_due_on).toBe("2026-01-05");
+  await page.locator(".monthly-panel .reminder-row").click();
+  await page.getByRole("button", { name: "登記整月收款" }).click();
+  await expect(page.getByLabel("實際收到金額")).toHaveValue("5000.00");
+  await page.getByRole("checkbox").check();
+  await page.getByRole("button", { name: "確認登記收款", exact: true }).click();
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  const payments = calls.filter((c) => c.name === "record_payment");
+  expect(payments).toHaveLength(1);
+  expect(payments[0].args.p_amount).toBe(500000);
+  expect(payments[0].args.p_allocations).toHaveLength(10);
+  await expect(page.locator(".monthly-panel")).toHaveCount(0);
+  await page.getByRole("button", { name: "歷史帳單", exact: true }).click();
+  await expect(page.locator(".table-scroll tbody")).toContainText("已收款");
+});
+
+test("V2 鐘點與人數費用預覽，課程顏色可覆寫，分類可新增排序停用", async ({
+  page,
+}) => {
+  await mock(page);
+  await page.goto("/calendar/");
+  await page.getByRole("button", { name: "新增課程", exact: true }).click();
+  await page.getByLabel("開始時間 *").fill("09:00");
+  await page.getByLabel("結束時間 *").fill("10:30");
+  await page
+    .getByRole("combobox", { name: "計費方式", exact: true })
+    .selectOption("hourly");
+  await page.getByLabel("每小時費用（NT$）*").fill("600");
+  await expect(page.locator(".compact-price")).toContainText("$900");
+  await page
+    .getByRole("combobox", { name: "計費方式", exact: true })
+    .selectOption("person");
+  await page.getByLabel("每人費用（NT$）*").fill("200");
+  await page.getByLabel("計費人數 *").fill("8");
+  await expect(page.locator(".compact-price")).toContainText("$1,600");
+  await page.getByText("付款人、顏色與更多設定", { exact: true }).click();
+  await page.getByRole("checkbox", { name: "使用場地顏色" }).uncheck();
+  await page
+    .getByRole("button", { name: "課程顏色 #8454c5", exact: true })
+    .click();
+  await expect(page.getByLabel("自訂課程顏色")).toHaveValue("#8454c5");
+  await page.goto("/settings/");
+  await page.getByRole("button", { name: "新增課程類型" }).click();
+  await page.getByLabel("名稱 *", { exact: true }).fill("長者器械");
+  await page.getByLabel("排序", { exact: true }).fill("0");
+  await page.getByRole("button", { name: "儲存分類" }).click();
+  await expect(page.locator(".catalog-row").first()).toContainText("長者器械");
+  await page.locator(".catalog-row").first().click();
+  await page.getByRole("checkbox", { name: "啟用", exact: true }).uncheck();
+  await page.getByRole("button", { name: "儲存分類" }).click();
+  await expect(page.locator(".catalog-row").first()).toContainText("已停用");
+});
+
+test("V2 同步失敗保留資料、禁止寫入，重新連線後恢復", async ({ page }) => {
+  const options: MockOptions = {};
+  const calls = await mock(page, true, options);
+  await page.goto("/dashboard/");
+  await expect(
+    page.getByText("測試肌力課", { exact: true }).first(),
+  ).toBeVisible();
+  options.failWorkspace = true;
+  await page.getByRole("button", { name: "重新整理雲端資料" }).click();
+  await expect(page.locator(".workspace-error")).toContainText("保留");
+  await expect(
+    page.getByText("測試肌力課", { exact: true }).first(),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "新增課程", exact: true }).click();
+  await page
+    .getByRole("combobox", { name: "授課場地", exact: true })
+    .selectOption(venue);
+  await page.getByRole("button", { name: "儲存課程", exact: true }).click();
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
+    "尚未完成雲端同步",
+  );
+  expect(calls.filter((c) => c.name === "save_course")).toHaveLength(0);
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  options.failWorkspace = false;
+  await page.getByRole("button", { name: "重新連線", exact: true }).click();
+  await expect(page.locator(".workspace-error")).toHaveCount(0);
+  await expect(
+    page.getByText("測試肌力課", { exact: true }).first(),
+  ).toBeVisible();
+});
+
+test("V2 財務報表三項指標與 CSV、PNG 可下載", async ({ page }) => {
+  await mock(page, true, { credit: 50000 });
+  await page.goto("/reports/");
+  await expect(page.locator(".metric")).toHaveCount(3);
+  await expect(page.locator(".metric").first()).toContainText("$500");
+  await page.screenshot({ path: ".qa/v2-report-tablet.png", fullPage: true });
+  await page.getByText("匯出報表", { exact: true }).click();
+  const [csvDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "匯出 CSV" }).click(),
+  ]);
+  await csvDownload.saveAs(".qa/v2-report.csv");
+  const [pngDownload] = await Promise.all([
+    page.waitForEvent("download"),
+    page.getByRole("button", { name: "匯出報表圖片" }).click(),
+  ]);
+  await pngDownload.saveAs(".qa/v2-report.png");
+  expect(pngDownload.suggestedFilename()).toMatch(/\.png$/);
+});
+
+test("V2 編輯失敗不能以同名舊課程誤判成功", async ({ page }) => {
+  const calls = await mock(page, true, { saveError: "伺服器拒絕課程修改" });
+  await openLesson(page);
+  await page.getByRole("button", { name: "編輯／改期", exact: true }).click();
+  await page.getByLabel("備註", { exact: true }).fill("這次變更必須真正儲存");
+  await page.getByRole("button", { name: "儲存變更", exact: true }).click();
+  await expect(page.getByRole("dialog").getByRole("alert")).toContainText(
+    "伺服器拒絕課程修改",
+  );
+  await expect(page.getByRole("dialog")).toBeVisible();
+  expect(calls.filter((c) => c.name === "save_course")).toHaveLength(1);
+});
+
 test("登入錯誤與忘記密碼流程具備提示", async ({ page }) => {
   await mock(page, false);
   await page.goto("/");
@@ -390,37 +835,36 @@ test("登入錯誤與忘記密碼流程具備提示", async ({ page }) => {
 test("桌面全部頁面、排課表單與收款分配", async ({ page }) => {
   const calls = await mock(page);
   await page.goto("/dashboard/");
-  await expect(
-    page.getByRole("heading", { name: "測試教練，今天也順順的。" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "總覽" })).toBeVisible();
   await noOverflow(page);
   await page.screenshot({ path: ".qa/dashboard-desktop.png", fullPage: true });
   await page
     .getByRole("button", { name: "新增課程", exact: true })
     .first()
     .click();
-  await page.getByLabel("課程名稱 *").fill("瀏覽器驗收課程");
+  await page.getByText("付款人、顏色與更多設定", { exact: true }).click();
+  await page.getByLabel("課程名稱").fill("瀏覽器驗收課程");
   await page
     .getByRole("combobox", { name: "授課場地", exact: true })
     .selectOption(venue);
-  await page.getByLabel("臨時授課對象").fill("瀏覽器測試");
-  await page.getByRole("button", { name: "建立課程", exact: true }).click();
+
+  await page.getByRole("button", { name: "儲存課程", exact: true }).click();
   await expect(page.getByRole("dialog")).not.toBeVisible();
   expect(
     calls.some(
       (c) =>
-        c.name === "save_lesson" &&
+        c.name === "save_course" &&
         c.args.p_data &&
         (c.args.p_data as Record<string, unknown>).unit_price === 80000,
     ),
   ).toBe(true);
   for (const [route, heading] of [
-    ["calendar", "行事曆排課"],
-    ["students", "學生與客戶"],
-    ["venues", "場地與合作單位"],
+    ["calendar", "課程日曆"],
+    ["students", "舊學生與客戶紀錄"],
+    ["venues", "場地與付款人"],
     ["payments", "收款與帳單"],
     ["reports", "財務報表"],
-    ["settings", "個人設定"],
+    ["settings", "設定"],
   ]) {
     await page.goto("/" + route + "/");
     await expect(
@@ -465,9 +909,7 @@ test("手機 390px 全頁面無水平溢出，抽屜與表單可操作", async (
   await page.setViewportSize({ width: 390, height: 844 });
   await mock(page);
   await page.goto("/dashboard/");
-  await expect(
-    page.getByRole("heading", { name: "測試教練，今天也順順的。" }),
-  ).toBeVisible();
+  await expect(page.getByRole("heading", { name: "總覽" })).toBeVisible();
   await noOverflow(page);
   await page.screenshot({ path: ".qa/dashboard-mobile.png", fullPage: true });
   await page.getByRole("button", { name: "更多", exact: true }).click();
@@ -594,7 +1036,7 @@ test("手機未結束課程：原因在固定視窗內顯示，可直接編輯�
   await noOverflow(page);
   await page.screenshot({ path: ".qa/lesson-phone-validation.png" });
   await page.getByRole("button", { name: "編輯／改期", exact: true }).click();
-  await expect(page.getByLabel("課程名稱 *")).toHaveValue("測試肌力課");
+  await expect(page.getByLabel("課程名稱")).toHaveValue("測試肌力課");
 });
 test("後端拒絕儲存：錯誤在視窗內可見且不移動按鈕", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
@@ -692,7 +1134,7 @@ test("平板直橫向固定導覽、全頁無溢出，背景重新整理保留�
     ]) {
       await page.goto(`/${route}/`);
       await expect(page.locator(".page-title h1")).toBeVisible();
-      await expect(page.locator(".sidebar")).toHaveCSS("width", "104px");
+      await expect(page.locator(".sidebar")).toHaveCSS("width", "128px");
       await noOverflow(page);
       if (route === "calendar")
         await page.screenshot({
@@ -702,17 +1144,18 @@ test("平板直橫向固定導覽、全頁無溢出，背景重新整理保留�
     }
   }
   await page.goto("/calendar/");
-  await expect(page.locator(".fc-timeGridWeek-view")).toBeVisible();
+  await expect(page.locator(".fc-dayGridMonth-view")).toBeVisible();
   await page.getByRole("button", { name: "下個", exact: true }).click();
   const selected = await page.locator(".fc-toolbar-title").textContent();
   await page.getByRole("button", { name: "新增課程", exact: true }).click();
-  await page.getByLabel("課程名稱 *").fill("尚未送出的課程");
+  await page.getByText("付款人、顏色與更多設定", { exact: true }).click();
+  await page.getByLabel("課程名稱").fill("尚未送出的課程");
   const reads = page.waitForResponse((r) =>
     r.url().includes("/rpc/get_workspace"),
   );
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await reads;
-  await expect(page.getByLabel("課程名稱 *")).toHaveValue("尚未送出的課程");
+  await expect(page.getByLabel("課程名稱")).toHaveValue("尚未送出的課程");
   await expect(page.locator(".fc-toolbar-title")).toHaveText(selected!);
   expect(await page.evaluate(() => document.body.style.overflow)).toBe(
     "hidden",
@@ -825,7 +1268,7 @@ test("手機可新增付款人、先存整筆預收，再從課程分配而不�
   await page.getByRole("button", { name: "確認分配", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveAccessibleName("測試肌力課");
   expect(calls.filter((c) => c.name === "record_payment")).toHaveLength(1);
-  expect(calls.filter((c) => c.name === "allocate_credit")).toHaveLength(1);
+  expect(calls.filter((c) => c.name === "allocate_credit_v2")).toHaveLength(1);
   await expect(
     page.locator(".detail-summary").getByText("$800", { exact: true }),
   ).toHaveCount(2);
@@ -848,7 +1291,7 @@ test("既有預收款可分配到未開始課程，回應遺失以已儲存結�
   await page.getByRole("button", { name: "確認分配", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveAccessibleName("測試肌力課");
   expect(calls.filter((c) => c.name === "record_payment")).toHaveLength(0);
-  expect(calls.filter((c) => c.name === "allocate_credit")).toHaveLength(1);
+  expect(calls.filter((c) => c.name === "allocate_credit_v2")).toHaveLength(1);
   await expect(
     page.locator(".detail-summary").getByText("$800", { exact: true }),
   ).toHaveCount(2);
@@ -871,7 +1314,9 @@ test("付款人綁定失敗會顯示原因，不會先寫入收款", async ({ pa
     "課程已更新",
   );
   expect(
-    calls.filter((c) => ["record_payment", "allocate_credit"].includes(c.name)),
+    calls.filter((c) =>
+      ["record_payment", "allocate_credit_v2"].includes(c.name),
+    ),
   ).toHaveLength(0);
 });
 test("預收款儲存後讀取失敗，只重新確認而不重送付款", async ({ page }) => {
@@ -945,6 +1390,21 @@ test("行事曆有課、無課、切換月份與視圖時維持固定尺寸", as
           cellHeight,
       ),
     ).toBeLessThan(1);
+    const geometry = await page
+      .locator(".fc-daygrid-event:visible, .fc-daygrid-more-link:visible")
+      .evaluateAll((nodes) =>
+        nodes.map((n) => ({
+          bottom: n.getBoundingClientRect().bottom,
+          cellBottom: n.closest("td")!.getBoundingClientRect().bottom,
+        })),
+      );
+    for (const box of geometry)
+      expect(box.bottom).toBeLessThanOrEqual(box.cellBottom + 1);
+    if (size.width === 390)
+      await page.screenshot({
+        path: ".qa/v2-calendar-phone.png",
+        fullPage: true,
+      });
   }
 });
 

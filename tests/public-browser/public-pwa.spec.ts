@@ -7,6 +7,10 @@ test("全新訪客可直接開啟 ClassFlow，無須 GPT 帳號", async ({
   expect(await context.cookies()).toHaveLength(0);
   const response = await page.goto("/");
   expect(response?.status()).toBe(200);
+  await expect(page.locator('meta[name="classflow-version"]')).toHaveAttribute(
+    "content",
+    "2.0.0",
+  );
   await expect(page).toHaveURL(
     "https://classflow-coach.a0978222655.chatgpt.site/",
   );

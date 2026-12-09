@@ -5,7 +5,6 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   CalendarDays,
   LayoutDashboard,
-  UsersRound,
   MapPin,
   Wallet,
   ChartNoAxesCombined,
@@ -29,12 +28,11 @@ const nav = [
     icon: LayoutDashboard,
     sub: "工作空間",
   },
-  { href: "/calendar/", label: "行事曆排課", icon: CalendarDays },
-  { href: "/students/", label: "學生與客戶", icon: UsersRound },
-  { href: "/venues/", label: "場地與合作單位", icon: MapPin },
+  { href: "/calendar/", label: "課程日曆", icon: CalendarDays },
+  { href: "/venues/", label: "場地與付款人", icon: MapPin },
   { href: "/payments/", label: "收款與帳單", icon: Wallet, sub: "財務管理" },
   { href: "/reports/", label: "財務報表", icon: ChartNoAxesCombined },
-  { href: "/settings/", label: "個人設定", icon: Settings, sub: "偏好設定" },
+  { href: "/settings/", label: "設定", icon: Settings, sub: "偏好設定" },
 ];
 export function Shell({ children }: { children: ReactNode }) {
   const { ready, user, profile, loading, loaded, busy, error, refresh, run } =
@@ -101,7 +99,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <div className="avatar">{profile?.name.slice(0, 1) || "我"}</div>
             <div className="user-copy">
               <strong>{profile?.name || "新朋友"}</strong>
-              <small>獨立教練</small>
+              <Link href="/settings/">帳號設定</Link>
             </div>
             <button
               className="icon-btn"
@@ -109,11 +107,15 @@ export function Shell({ children }: { children: ReactNode }) {
               aria-label="登出"
               disabled={busy}
               onClick={() =>
-                run(async () => {
-                  const { error } = await supabase().auth.signOut();
-                  if (error) throw error;
-                  router.replace("/");
-                }, "已登出")
+                run(
+                  async () => {
+                    const { error } = await supabase().auth.signOut();
+                    if (error) throw error;
+                    router.replace("/");
+                  },
+                  "已登出",
+                  { allowDisconnected: true },
+                )
               }
             >
               <LogOut size={18} />
@@ -164,9 +166,9 @@ export function Shell({ children }: { children: ReactNode }) {
         <main className="content">
           {error && (
             <div className="error-box workspace-error" role="alert">
-              資料讀取失敗：{error}
+              連線異常，已保留目前資料：{error}
               <Button variant="ghost" onClick={() => void refresh()}>
-                重試
+                重新連線
               </Button>
             </div>
           )}
@@ -235,7 +237,7 @@ export function Shell({ children }: { children: ReactNode }) {
       </div>
       <nav className="bottom-nav">
         {nav
-          .filter((_, i) => [0, 1, 2, 4].includes(i))
+          .filter((_, i) => [0, 1, 2, 3].includes(i))
           .map((n) => (
             <Link
               key={n.href}
@@ -244,10 +246,10 @@ export function Shell({ children }: { children: ReactNode }) {
             >
               <n.icon size={21} />
               <span>
-                {n.label === "行事曆排課"
+                {n.label === "課程日曆"
                   ? "排課"
-                  : n.label === "學生與客戶"
-                    ? "學生"
+                  : n.label === "場地與付款人"
+                    ? "場地"
                     : n.label === "收款與帳單"
                       ? "收款"
                       : n.label}

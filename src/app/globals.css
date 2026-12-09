@@ -2755,3 +2755,358 @@ td small {
     font-size: 16px !important;
   }
 }
+
+/* V2: clear tablet-first controls and a quieter workspace. */
+:root {
+  --muted: #617086;
+  --line: #dfe5ee;
+  --bg: #f6f8fb;
+}
+.eyebrow:empty,
+.content .page-title .eyebrow,
+.sidebar .brand small,
+.nav-section {
+  display: none;
+}
+.sidebar nav > div {
+  margin-top: 0 !important;
+}
+.sidebar nav {
+  margin-top: 26px;
+}
+.sidebar .nav-link {
+  min-height: 56px;
+}
+.topbar-left > .muted,
+.topbar-left > .breadcrumb-sep {
+  display: none;
+}
+.user-copy > a {
+  display: block;
+  font-size: 14px;
+  color: #526176;
+  margin-top: 4px;
+}
+.btn {
+  min-height: 48px;
+  font-size: 15px;
+}
+.icon-btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+.field {
+  font-size: 16px;
+  color: #34445e;
+}
+.field small,
+.notice-muted,
+.page-title p,
+.metric small,
+.panel-header p,
+.detail-item > small,
+td small {
+  color: #617086;
+  font-size: 14px;
+}
+.field input:not([type="checkbox"]):not([type="color"]),
+.field select,
+.field textarea {
+  min-height: 48px;
+  font-size: 16px;
+}
+.metrics-three {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+.metric-top {
+  color: #526176;
+  font-size: 16px;
+}
+.metric strong {
+  color: #23344e;
+  font-size: 30px;
+}
+.metric {
+  padding: 22px;
+}
+.page-title h1 {
+  font-size: 28px;
+  letter-spacing: 0;
+}
+.page-title {
+  margin-bottom: 24px;
+}
+.panel-header h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 18px;
+  color: #263850;
+}
+.overview-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.upcoming-panel {
+  grid-column: 1/-1;
+}
+.reminder-row,
+.catalog-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 19px 22px;
+  width: 100%;
+  min-height: 72px;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  background: white;
+  text-align: left;
+  font-size: 16px;
+}
+.reminder-row:hover,
+.catalog-row:hover {
+  background: #f2f6fc;
+}
+.reminder-row small {
+  display: block;
+  margin-top: 6px;
+  color: #617086;
+  font-size: 14px;
+}
+.catalog-list {
+  display: grid;
+}
+.catalog-row > small {
+  color: #617086;
+  font-size: 14px;
+}
+.advanced-section {
+  margin: 22px 0;
+  padding: 0 0 18px;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+.advanced-section > summary,
+details > summary {
+  cursor: pointer;
+  min-height: 48px;
+  padding: 14px 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: #42536c;
+}
+.advanced-section > .stack {
+  padding: 8px 0;
+}
+.color-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.color-picker button {
+  width: 44px;
+  height: 44px;
+  border: 3px solid white;
+  outline: 1px solid #cad5e5;
+  border-radius: 10px;
+}
+.color-picker button[aria-pressed="true"] {
+  outline: 3px solid #8095b5;
+}
+.color-picker input[type="color"] {
+  width: 48px;
+  padding: 3px;
+}
+.compact-price {
+  align-items: center;
+  justify-content: space-between;
+  margin: 22px 0;
+  padding: 16px 20px;
+}
+.compact-price > strong {
+  font-size: 25px;
+  color: #23344e;
+}
+.receipt-confirm {
+  margin-top: 20px;
+  padding: 14px;
+  background: #edf8f3;
+  border-radius: 9px;
+  color: #1c7059;
+  line-height: 1.7;
+}
+.monthly-panel {
+  margin-bottom: 24px;
+}
+.report-charts {
+  margin-top: 24px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.report-breakdown {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 10px;
+  margin-bottom: 10px;
+  font-size: 14px;
+}
+.export-panel select {
+  width: auto;
+  max-width: 220px;
+}
+.calendar-viewport {
+  --calendar-height: 820px;
+}
+.fc {
+  --fc-border-color: #d7dfe9;
+  --fc-today-bg-color: #edf3ff;
+}
+.fc-theme-standard td,
+.fc-theme-standard th {
+  border-width: 1.2px;
+}
+.fc .fc-daygrid-day-number {
+  color: #45546a;
+  font-size: 16px;
+  font-weight: 600;
+  padding: 10px;
+}
+.fc .fc-day-other .fc-daygrid-day-number {
+  color: #8b96a6;
+}
+.fc .fc-col-header-cell-cushion {
+  color: #45546a;
+  font-size: 14px;
+  font-weight: 600;
+}
+.calendar-event {
+  font-size: 14px;
+  gap: 2px;
+  flex-direction: column;
+  line-height: 1.5;
+}
+.calendar-event > span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.calendar-event > strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fc-list-event .calendar-event {
+  color: #263850;
+}
+.fc .fc-daygrid-more-link {
+  font-size: 14px;
+  color: #3469ef;
+}
+.calendar-viewport .fc-daygrid-day-frame {
+  min-height: 100%;
+}
+.calendar-viewport .fc-daygrid-body-unbalanced .fc-daygrid-day-events {
+  position: absolute;
+  left: 0;
+  right: 0;
+}
+@media (min-width: 761px) and (max-width: 1366px) {
+  .calendar-viewport {
+    --calendar-height: 840px;
+  }
+  .app-layout {
+    --sidebar: 128px;
+  }
+  .sidebar .nav-link span {
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .metric {
+    padding: 20px 16px;
+  }
+  .metric strong {
+    font-size: 28px;
+  }
+}
+@media (min-width: 761px) and (max-width: 1366px) and (orientation: landscape) {
+  .calendar-viewport {
+    --calendar-height: 720px;
+  }
+}
+@media (max-width: 1000px) {
+  .overview-grid,
+  .report-charts {
+    grid-template-columns: 1fr;
+  }
+  .upcoming-panel {
+    grid-column: auto;
+  }
+}
+@media (max-width: 760px) {
+  .metrics-three {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .metric {
+    padding: 19px 20px;
+  }
+  .metric-top {
+    margin-bottom: 8px;
+  }
+  .metric strong {
+    font-size: 28px;
+  }
+  .calendar-viewport {
+    --calendar-height: 560px;
+  }
+  .overview-grid {
+    gap: 20px;
+  }
+  .page-title h1 {
+    font-size: 25px;
+  }
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+  .span-2 {
+    grid-column: auto;
+  }
+  .report-charts {
+    grid-template-columns: 1fr;
+  }
+  .reminder-row {
+    padding: 18px;
+  }
+  .lesson-actions .btn {
+    font-size: 14px;
+  }
+  .fc-dayGridMonth-view .fc-daygrid-day-number {
+    padding: 3px 5px;
+    font-size: 14px;
+    line-height: 1.4;
+  }
+  .fc-dayGridMonth-view .fc-col-header-cell-cushion {
+    padding: 8px 0;
+    font-size: 12px;
+  }
+  .fc-dayGridMonth-view .fc-daygrid-event {
+    padding: 2px;
+    margin-block: 1px;
+  }
+  .fc-dayGridMonth-view .calendar-event {
+    font-size: 12px;
+    line-height: 1.15;
+    gap: 0;
+  }
+  .fc-dayGridMonth-view .fc-daygrid-more-link {
+    font-size: 12px;
+    padding: 1px;
+    line-height: 1.1;
+  }
+}

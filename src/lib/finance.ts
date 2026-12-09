@@ -13,7 +13,7 @@ export function allocated(
         const p = d.payments.find((p) => p.id === a.payment_id);
         if (
           !p ||
-          p.voided_at ||
+          (p.voided_at && localDate(p.voided_at) <= asOf) ||
           p.paid_on > asOf ||
           (a.allocated_on ?? p.paid_on) > asOf
         )
@@ -42,6 +42,8 @@ export function paymentBalance(d: DataSet, paymentId: string) {
   );
 }
 export function paymentCredit(d: DataSet, paymentId: string) {
+  const payment = d.payments.find((p) => p.id === paymentId);
+  if (!payment || payment.voided_at) return 0;
   return (
     paymentBalance(d, paymentId) -
     sum(

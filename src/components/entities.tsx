@@ -30,6 +30,7 @@ import {
   statusLabels,
 } from "./ui";
 import { LessonDetail } from "./lesson-detail";
+import { PlaceEditor } from "./place-editor";
 type Entity = Student | Venue | Payer | Organization;
 type EntityTable = "students" | "venues" | "payers" | "organizations";
 const labels = {
@@ -102,6 +103,25 @@ const definitions: Record<EntityTable, Definition[]> = {
   ],
 };
 export function EntityEditor({
+  table,
+  entity,
+  onClose,
+}: {
+  table: EntityTable;
+  entity?: Entity;
+  onClose: () => void;
+}) {
+  if (table === "venues" || table === "payers")
+    return (
+      <PlaceEditor
+        table={table}
+        entity={entity as Venue | Payer | undefined}
+        onClose={onClose}
+      />
+    );
+  return <LegacyEntityEditor table={table} entity={entity} onClose={onClose} />;
+}
+function LegacyEntityEditor({
   table,
   entity,
   onClose,
@@ -327,7 +347,7 @@ export function EntitiesPage({
   const sources: EntityTable[] =
     initialTable === "students"
       ? ["students", "payers"]
-      : ["venues", "organizations"];
+      : ["venues", "payers", "organizations"];
   const items = data[table].filter(
     (v) =>
       (showArchived || !v.archived) &&
@@ -383,7 +403,9 @@ export function EntitiesPage({
             ? "PEOPLE & CONNECTIONS"
             : "PLACES & PARTNERS"
         }
-        title={initialTable === "students" ? "學生與客戶" : "場地與合作單位"}
+        title={
+          initialTable === "students" ? "舊學生與客戶紀錄" : "場地與付款人"
+        }
         description={
           initialTable === "students"
             ? "每一段教學關係，都值得好好記錄。"
@@ -482,7 +504,9 @@ export function EntitiesPage({
                   <h3>{v.name}</h3>
                   <small>
                     {table === "venues"
-                      ? venueLabels[(v as Venue).kind]
+                      ? (data.venue_categories.find(
+                          (c) => c.id === (v as Venue).category_id,
+                        )?.name ?? venueLabels[(v as Venue).kind])
                       : table === "students"
                         ? (v as Student).category || "尚未設定課程種類"
                         : table === "payers"

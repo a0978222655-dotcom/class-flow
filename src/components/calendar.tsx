@@ -16,6 +16,7 @@ import { LessonDetail } from "./lesson-detail";
 import type { Lesson } from "@/lib/types";
 import { dateLabel, timeLabel, toLocalInput } from "@/lib/dates";
 import { money } from "@/lib/money";
+import { contrastText } from "@/lib/colors";
 export function CalendarPage() {
   const { data } = useApp();
   const [creating, setCreating] = useState<string | null>(null),
@@ -23,21 +24,14 @@ export function CalendarPage() {
     [venue, setVenue] = useState(""),
     [search, setSearch] = useState(""),
     [status, setStatus] = useState(""),
-    [student, setStudent] = useState(""),
     [history, setHistory] = useState(false),
     [from, setFrom] = useState(""),
     [to, setTo] = useState("");
   const small = useMedia("(max-width:760px)");
-  const tablet = useMedia("(min-width:761px) and (max-width:1366px)");
   const lessons = data.lessons.filter(
     (l) =>
       (!venue || l.venue_id === venue) &&
       (!status || l.status === status) &&
-      (!student ||
-        data.lesson_attendees.some(
-          (a) =>
-            a.lesson_id === l.id && a.student_id === student && !a.archived,
-        )) &&
       [l.name, l.category, l.temporary_client].join(" ").includes(search) &&
       (!from ||
         Date.parse(l.starts_at) >= Date.parse(from + "T00:00:00+08:00")) &&
@@ -47,8 +41,8 @@ export function CalendarPage() {
     <>
       <PageTitle
         eyebrow="YOUR SCHEDULE"
-        title="行事曆排課"
-        description="安排好每一堂課，留一點時間給自己。"
+        title="課程日曆"
+        description="點選日期排課，點選課程查看。"
       >
         <Button variant="secondary" onClick={() => setHistory(!history)}>
           <ListFilter size={16} />
@@ -90,18 +84,6 @@ export function CalendarPage() {
           {Object.entries(statusLabels).map(([k, v]) => (
             <option key={k} value={k}>
               {v}
-            </option>
-          ))}
-        </select>
-        <select
-          aria-label="依學生篩選"
-          value={student}
-          onChange={(e) => setStudent(e.target.value)}
-        >
-          <option value="">所有學生</option>
-          {data.students.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
             </option>
           ))}
         </select>
@@ -189,16 +171,14 @@ export function CalendarPage() {
                   listPlugin,
                   luxonPlugin,
                 ]}
-                initialView={
-                  small ? "listWeek" : tablet ? "timeGridWeek" : "dayGridMonth"
-                }
+                initialView={small ? "listWeek" : "dayGridMonth"}
                 locale={zhTwLocale}
                 timeZone="Asia/Taipei"
                 headerToolbar={{
                   left: "prev,next today",
                   center: "title",
                   right: small
-                    ? "listWeek,dayGridMonth"
+                    ? "listWeek,dayGridMonth,timeGridWeek,timeGridDay"
                     : "dayGridMonth,timeGridWeek,timeGridDay",
                 }}
                 buttonText={{
@@ -209,7 +189,7 @@ export function CalendarPage() {
                   list: "課表",
                 }}
                 height="100%"
-                fixedWeekCount
+                fixedWeekCount={false}
                 expandRows
                 editable={false}
                 selectable={false}
@@ -241,22 +221,41 @@ export function CalendarPage() {
                 slotMinTime="06:00:00"
                 slotMaxTime="23:00:00"
                 nowIndicator
-                dayMaxEventRows
+                dayMaxEventRows={2}
+                eventDisplay="block"
+                eventOrder="start,end,title"
+                eventOrderStrict
+                displayEventEnd
+                eventTimeFormat={{
+                  hour: "2-digit",
+                  minute: "2-digit",
+                  hour12: false,
+                }}
                 events={lessons.map((l) => ({
                   id: l.id,
-                  title: l.name,
+                  title:
+                    data.venues.find((v) => v.id === l.venue_id)?.name ??
+                    l.name,
                   start: toLocalInput(l.starts_at),
                   end: toLocalInput(l.ends_at),
                   backgroundColor:
                     l.status === "cancelled"
                       ? "#a7b1c2"
-                      : (data.venues.find((v) => v.id === l.venue_id)?.color ??
+                      : (l.color ??
+                        data.venues.find((v) => v.id === l.venue_id)?.color ??
                         "#3478f6"),
                   extendedProps: {
                     venue:
                       data.venues.find((v) => v.id === l.venue_id)?.name ?? "",
                     status: statusLabels[l.status],
                   },
+                  textColor: contrastText(
+                    l.status === "cancelled"
+                      ? "#a7b1c2"
+                      : (l.color ??
+                          data.venues.find((v) => v.id === l.venue_id)?.color ??
+                          "#3469ef"),
+                  ),
                 }))}
                 dateClick={(info) => setCreating(info.dateStr.slice(0, 16))}
                 eventClick={(info) =>
@@ -268,28 +267,20 @@ export function CalendarPage() {
                   <div className="calendar-event">
                     <span>{info.timeText}</span>
                     <strong>{info.event.title}</strong>
-                    <span>
-                      {info.event.extendedProps.venue} ·{" "}
-                      {info.event.extendedProps.status}
-                    </span>
                   </div>
                 )}
               />
             )}
           </div>
           <div className="calendar-legend">
-            {[
-              { color: "#3478f6", name: "社區" },
-              { color: "#46a78e", name: "體育中心" },
-              { color: "#9b7acc", name: "私人工作室" },
-              { color: "#da9d53", name: "其他" },
-            ].map((v) => (
-              <span key={v.name}>
-                <i style={{ background: v.color }} />
-                {v.name}
-              </span>
-            ))}
-            <span>可在場地設定自訂顏色</span>
+            {data.venues
+              .filter((v) => !v.archived)
+              .map((v) => (
+                <span key={v.id}>
+                  <i style={{ background: v.color }} />
+                  {v.name}
+                </span>
+              ))}
           </div>
         </div>
       )}

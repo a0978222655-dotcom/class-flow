@@ -24,6 +24,17 @@ export function errorText(error: unknown) {
     typeof error === "object" && error && "code" in error
       ? String(error.code)
       : "";
+  const authErrors: Record<string, string> = {
+    invalid_credentials: "Email 或密碼不正確，請使用原帳號登入或重設密碼。",
+    email_not_confirmed: "此帳號尚未完成信箱驗證，請開啟原驗證信。",
+    user_banned: "此帳號目前暫停登入，請檢查帳號設定。",
+    session_not_found: "登入階段已失效，請重新登入原帳號。",
+    refresh_token_not_found: "登入已過期，請重新登入原帳號。",
+    over_request_rate_limit: "操作較頻繁，請稍候再試。",
+    over_email_send_rate_limit: "寄信次數已達限制，請稍候再申請。",
+    unexpected_failure: "雲端服務暫時異常，請重新檢查連線後再試。",
+  };
+  if (authErrors[code]) return authErrors[code];
   if (code === "23503")
     return "關聯資料不存在或不屬於此帳號，請重新整理後再試。";
   if (code === "23514") return "輸入超出允許範圍，請檢查金額、日期與必填欄位。";
@@ -50,4 +61,27 @@ export function errorText(error: unknown) {
     return "登入或重設密碼連結已失效，請重新登入或申請重設信。";
   if (/JWT|session.*expired/i.test(message)) return "登入已過期，請重新登入。";
   return message;
+}
+export async function checkConnection() {
+  if (!configured) throw new Error("尚未設定雲端連線，請保留原專案設定。");
+  const controller = new AbortController(),
+    timer = setTimeout(() => controller.abort(), 10000);
+  try {
+    const response = await fetch(
+      `${process.env.NEXT_PUBLIC_SUPABASE_URL}/auth/v1/settings`,
+      {
+        headers: { apikey: process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY! },
+        signal: controller.signal,
+        cache: "no-store",
+      },
+    );
+    if (!response.ok)
+      throw new Error(
+        response.status >= 500
+          ? "雲端服務暫時無法連線，請稍後再試；若持續發生，請檢查 Supabase 專案是否暫停。"
+          : "雲端連線設定無法使用，請檢查原專案網址及公開金鑰。",
+      );
+  } finally {
+    clearTimeout(timer);
+  }
 }

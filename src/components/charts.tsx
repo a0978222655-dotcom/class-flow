@@ -73,7 +73,7 @@ export function CashChart({
           />
           <Bar
             dataKey="earned"
-            name="已完成課程應收"
+            name="淨收入"
             fill="#9cb8f4"
             radius={[4, 4, 0, 0]}
             maxBarSize={19}

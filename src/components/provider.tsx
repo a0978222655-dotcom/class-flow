@@ -22,6 +22,7 @@ interface Notice {
   isError: boolean;
 }
 interface RunOptions {
+  allowDisconnected?: boolean;
   verify?: (snapshot: Workspace) => boolean;
   onError?: (message: string, needsConfirmation: boolean) => void;
 }
@@ -77,6 +78,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [toast, setToast] = useState<Notice | null>(null);
   const userId = user?.id ?? null;
   const generation = useRef(0),
+    hadProfile = useRef(false),
     uid = useRef<string | null>(null),
     mutationLock = useRef(false);
   const notify = useCallback(
@@ -102,6 +104,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setData(emptyData);
         setProfile(null);
         setLoaded(false);
+        hadProfile.current = false;
         setToast(null);
         setError("");
         setLoading(Boolean(next));
@@ -110,6 +113,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setUser(next);
       setReady(true);
     });
+    const authTimer = setTimeout(() => {
+      if (alive) {
+        setReady(true);
+        setError("登入連線逾時，請重新檢查連線。原帳號與雲端資料不受影響。");
+      }
+    }, 10000);
     supabase()
       .auth.getSession()
       .then(({ data, error }) => {
@@ -118,9 +127,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
         uid.current = data.session?.user.id ?? null;
         setUser(data.session?.user ?? null);
         setReady(true);
-      });
+      })
+      .catch((e) => {
+        if (alive) {
+          setError(errorText(e));
+          setReady(true);
+        }
+      })
+      .finally(() => clearTimeout(authTimer));
     return () => {
       alive = false;
+      clearTimeout(authTimer);
       subscription.unsubscribe();
     };
   }, []);
@@ -131,11 +148,43 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setLoading(true);
     try {
       const snapshot = (await rpc("get_workspace", {})) as Workspace;
+      if (
+        !snapshot ||
+        !snapshot.data ||
+        typeof snapshot.data !== "object" ||
+        !Array.isArray(snapshot.data.lessons) ||
+        !Array.isArray(snapshot.data.payments) ||
+        !Array.isArray(snapshot.data.venues)
+      )
+        throw new Error("雲端回傳資料不完整，已保留原畫面，請重新連線。");
+      if (
+        (hadProfile.current && !snapshot.profile) ||
+        (snapshot.profile && snapshot.profile.id !== requestedUser)
+      )
+        throw new Error("帳號資料未能完整讀取，已保留原資料，請重新連線。");
+      for (const key of Object.keys(emptyData) as (keyof DataSet)[]) {
+        if (
+          snapshot.data[key] === undefined &&
+          ["class_types", "venue_categories", "expense_categories"].includes(
+            key,
+          )
+        )
+          snapshot.data[key] = [];
+        if (!Array.isArray(snapshot.data[key]))
+          throw new Error("同步資料不完整，請重新連線；不會覆寫雲端資料。");
+        if (
+          snapshot.data[key].some(
+            (row) => row.user_id && row.user_id !== requestedUser,
+          )
+        )
+          throw new Error("資料帳號不符，已停止同步。");
+      }
       if (seq === generation.current && uid.current === requestedUser) {
         setProfile(snapshot.profile);
         setData(snapshot.data);
         setError("");
         setLoaded(true);
+        hadProfile.current = !!snapshot.profile;
         return snapshot;
       }
       return null;
@@ -163,11 +212,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const visible = () => {
       if (document.visibilityState === "visible") schedule();
     };
-    const channel = supabase()
-      .channel(`classflow-${userId}`)
+    const channel = supabase().channel(`classflow-${userId}`);
+    for (const table of Object.keys(emptyData))
+      channel.on(
+        "postgres_changes",
+        { event: "*", schema: "public", table, filter: `user_id=eq.${userId}` },
+        schedule,
+      );
+    channel
       .on(
         "postgres_changes",
-        { event: "*", schema: "public", filter: `user_id=eq.${userId}` },
+        {
+          event: "*",
+          schema: "public",
+          table: "profiles",
+          filter: `id=eq.${userId}`,
+        },
         schedule,
       )
       .subscribe();
@@ -199,6 +259,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     try {
       if (!navigator.onLine)
         throw new Error("目前沒有網路，無法儲存變更。請連線後再試。");
+      if (!options.allowDisconnected && userId && (!loaded || error))
+        throw new Error(
+          "尚未完成雲端同步，請先按「重新連線」確認資料，再儲存變更。",
+        );
       attempted = true;
       await work();
       // Signing out intentionally clears the workspace.

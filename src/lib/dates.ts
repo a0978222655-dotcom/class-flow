@@ -78,6 +78,13 @@ export function rangeFor(preset: string): [string, string] {
     ];
   }
   if (preset === "year") return [`${y}-01-01`, `${y}-12-31`];
+  if (preset === "quarter") {
+    const first = Math.floor(m / 3) * 3;
+    return [
+      format(new Date(y, first, 1), "yyyy-MM-dd"),
+      format(new Date(y, first + 3, 0), "yyyy-MM-dd"),
+    ];
+  }
   if (preset === "last")
     return [
       format(new Date(y, m - 1, 1), "yyyy-MM-dd"),
