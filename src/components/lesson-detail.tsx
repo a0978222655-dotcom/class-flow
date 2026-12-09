@@ -63,7 +63,7 @@ export function LessonDetail({
     if (
       next === "cancelled" &&
       !window.confirm(
-        "確定取消這堂課？將保留課程紀錄，並依已設定的取消費計算應收款。",
+        "確定取消這堂課？課程將從行事曆移除，歷史紀錄仍可查閱，並依已設定的取消費計算應收款。",
       )
     )
       return;
@@ -100,7 +100,7 @@ export function LessonDetail({
         message:
           next === "completed"
             ? "已確認雲端儲存：課程已完成，應收資料已更新。"
-            : "已確認雲端儲存：課程已取消。",
+            : "已確認雲端儲存：課程已取消，並從行事曆移除。",
       });
   };
   const confirmResult = async () => {
