@@ -223,6 +223,99 @@ function RefundForm({
     </Modal>
   );
 }
+export function PaymentRecordDetail({ paymentId, onClose }: { paymentId: string; onClose: () => void }) {
+  const { data, run } = useApp();
+  const [mode, setMode] = useState<"detail" | "refund" | "credit" | "void">("detail");
+  const payment = data.payments.find((p) => p.id === paymentId);
+  if (!payment) return <Modal title="收款明細" onClose={onClose}><Empty title="找不到收款紀錄" /></Modal>;
+  if (mode === "refund" && !payment.voided_at) return <RefundForm payment={payment} onClose={() => setMode("detail")} />;
+  if (mode === "credit" && !payment.voided_at) return <PaymentForm creditPayment={payment} onClose={() => setMode("detail")} />;
+  if (mode === "void" && !payment.voided_at) return <VoidDialog table="payments" id={payment.id} onClose={() => setMode("detail")} />;
+  return (
+    <Modal title="收款明細" wide onClose={onClose}>
+      <p className="notice-muted">付款對象：{data.payers.find((p) => p.id === payment.payer_id)?.name ?? "未指定"} · {payment.voided_at ? "已作廢" : "有效收款"}</p>
+      <div className="detail-summary">
+        <div>
+          <small>原始收款</small>
+          <strong>{money(payment.amount)}</strong>
+        </div>
+        <div>
+          <small>目前淨收</small>
+          <strong>{money(paymentBalance(data, payment.id))}</strong>
+        </div>
+        <div>
+          <small>未分配預收</small>
+          <strong>{money(paymentCredit(data, payment.id))}</strong>
+        </div>
+      </div>
+      <p className="notice-muted">
+        {payment.paid_on} · {methods[payment.method]} ·{" "}
+        {payment.notes || "無備註"}
+      </p>
+      {payment.proof_path && (
+        <Button
+          variant="secondary"
+          onClick={() =>
+            run(async () => {
+              const url = await signedImage(payment.proof_path!);
+              window.open(url, "_blank", "noopener,noreferrer");
+            }, "已開啟私人證明圖片")
+          }
+        >
+          <ExternalLink size={15} />
+          查看付款證明
+        </Button>
+      )}
+      <section className="form-section">
+        <h3>付款分配</h3>
+        {data.payment_allocations
+          .filter((a) => a.payment_id === payment.id)
+          .map((a) => (
+            <p key={a.id} className="notice-muted">
+              {
+                data.lessons.find(
+                  (l) =>
+                    l.id ===
+                    data.receivables.find((r) => r.id === a.receivable_id)
+                      ?.lesson_id,
+                )?.name
+              }{" "}
+              · {money(a.amount)}
+              {data.refunds.some((r) => r.allocation_id === a.id)
+                ? `（已退款 ${money(sum(data.refunds.filter((r) => r.allocation_id === a.id).map((r) => r.amount)))}）`
+                : ""}
+            </p>
+          ))}
+      </section>
+      <section className="form-section">
+        <h3>退款紀錄</h3>
+        {data.refunds.filter((r) => r.payment_id === payment.id).map((r) => (
+          <p key={r.id} className="notice-muted">{r.refunded_on} · {money(r.amount)} · {r.reason}</p>
+        ))}
+        {!data.refunds.some((r) => r.payment_id === payment.id) && <p className="notice-muted">尚無退款</p>}
+      </section>
+      {!payment.voided_at && (
+        <div className="actions">
+          {paymentCredit(data, payment.id) > 0 && (
+            <Button onClick={() => setMode("credit")}>分配預收款</Button>
+          )}
+          <Button variant="secondary" onClick={() => setMode("refund")}>
+            <RotateCcw size={15} />
+            退款
+          </Button>
+          <Button
+            variant="danger"
+            onClick={() =>
+              setMode("void")
+            }
+          >
+            作廢錯誤收款
+          </Button>
+        </div>
+      )}
+    </Modal>
+  );
+}
 export function PaymentsPage() {
   const { data, run } = useApp(),
     [tab, setTab] = useState("receivables"),
