@@ -647,6 +647,30 @@ test("財務報表未收款卡片可開啟同期間明細", async ({ page }) => 
   await expect(dialog.getByText("測試付款單位", { exact: true })).toBeVisible();
 });
 
+test("取消課程後從行事曆移除，重新載入仍隱藏並保留歷史紀錄", async ({
+  page,
+}) => {
+  await mock(page, true, { lesson: { status: "scheduled" } });
+  await page.goto("/calendar/");
+  const event = page.locator(".fc-daygrid-event");
+  await expect(event).toHaveCount(1);
+  await event.first().click();
+  page.once("dialog", (dialog) => dialog.accept());
+  await page.getByRole("button", { name: "取消課程", exact: true }).click();
+  await expect(page.locator(".lesson-feedback")).toContainText("從行事曆移除");
+  await page.getByRole("button", { name: "關閉視窗", exact: true }).click();
+  await expect(event).toHaveCount(0);
+  await page.reload();
+  await expect(page.locator(".fc-dayGridMonth-view")).toBeVisible();
+  await expect(event).toHaveCount(0);
+  await page.getByRole("button", { name: "歷史清單", exact: true }).click();
+  await page.getByLabel("依狀態篩選").selectOption("cancelled");
+  await expect(page.getByRole("button", { name: "測試肌力課", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "行事曆", exact: true }).click();
+  await expect(page.getByLabel("依狀態篩選")).toHaveValue("");
+  await expect(event).toHaveCount(0);
+});
+
 test("待收款可點整列開啟課程明細", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
   await mock(page);
