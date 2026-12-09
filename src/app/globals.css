@@ -1169,6 +1169,17 @@ td {
   border-top: 1px solid #f0f3f8;
   color: #5c6d86;
 }
+.detail-clickable-row {
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .detail-clickable-row:hover > td {
+    background: #f1f6ff;
+  }
+}
+.detail-clickable-row:focus-within > td {
+  background: #f1f6ff;
+}
 td strong {
   font-weight: 600;
   color: #3b4e6b;
@@ -1535,11 +1546,15 @@ body:has(dialog[open]) .global-toast {
 }
 .fc .fc-event {
   border: 0;
-  border-radius: 4px;
+  border-radius: 10px;
   font-size: 12px;
   padding: 4px;
   margin: 2px 4px;
   cursor: pointer;
+}
+.fc .fc-daygrid-block-event,
+.fc .fc-timegrid-event {
+  overflow: hidden;
 }
 .fc-event-main {
   overflow: hidden;
