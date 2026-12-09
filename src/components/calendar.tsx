@@ -171,14 +171,14 @@ export function CalendarPage() {
                   listPlugin,
                   luxonPlugin,
                 ]}
-                initialView={small ? "listWeek" : "dayGridMonth"}
+                initialView="dayGridMonth"
                 locale={zhTwLocale}
                 timeZone="Asia/Taipei"
                 headerToolbar={{
                   left: "prev,next today",
                   center: "title",
                   right: small
-                    ? "listWeek,dayGridMonth,timeGridWeek,timeGridDay"
+                    ? "dayGridMonth,listWeek,timeGridWeek,timeGridDay"
                     : "dayGridMonth,timeGridWeek,timeGridDay",
                 }}
                 buttonText={{
@@ -264,7 +264,14 @@ export function CalendarPage() {
                   )
                 }
                 eventContent={(info) => (
-                  <div className="calendar-event">
+                  <div
+                    className="calendar-event"
+                    style={
+                      info.view.type.startsWith("list")
+                        ? undefined
+                        : { color: info.event.textColor || undefined }
+                    }
+                  >
                     <span>{info.timeText}</span>
                     <strong>{info.event.title}</strong>
                   </div>
