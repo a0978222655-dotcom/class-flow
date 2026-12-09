@@ -624,8 +624,22 @@ test("V2 平板首頁僅三項指標與六個導覽，月曆使用五週與場�
   const event = page.locator(".fc-daygrid-event").first();
   await expect(event).toBeVisible();
   await expect(event).toHaveCSS("background-color", "rgb(70, 167, 142)");
+  await expect(event).toHaveCSS("border-top-left-radius", "10px");
+  await expect(event).toHaveCSS("border-bottom-right-radius", "10px");
   await noOverflow(page);
   await page.screenshot({ path: ".qa/v2-calendar-tablet.png", fullPage: true });
+});
+
+test("待收款可點整列開啟課程明細", async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await mock(page);
+  await page.goto("/payments/");
+  const row = page.getByRole("row").filter({
+    has: page.getByRole("button", { name: "測試肌力課", exact: true }),
+  });
+  await expect(row).toBeVisible();
+  await row.getByRole("cell").last().click();
+  await expect(page.getByRole("dialog")).toHaveAccessibleName("測試肌力課");
 });
 
 test("V2 新課程直接預收500，繼承場地規則，一次交易儲存並可完成而不重複入帳", async ({
