@@ -676,6 +676,35 @@ test("V2 平板首頁僅三項指標與六個導覽，月曆使用五週與場�
   await page.screenshot({ path: ".qa/v2-calendar-tablet.png", fullPage: true });
 });
 
+test("總覽本月未收款整張卡片可開啟明細並點整列查看課程", async ({ page }) => {
+  await page.setViewportSize({ width: 820, height: 1180 });
+  await mock(page);
+  await page.goto("/dashboard/");
+  await page.getByRole("button", { name: /本月未收款項/ }).click();
+  const dialog = page.getByRole("dialog", { name: "本月未收款項明細" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByText("測試肌力課", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("測試付款單位", { exact: true })).toBeVisible();
+  await dialog.getByRole("row").filter({ hasText: "測試肌力課" }).getByRole("cell").last().click();
+  await expect(page.getByRole("dialog", { name: "測試肌力課" })).toBeVisible();
+});
+
+for (const status of ["cancelled", "rescheduled"] as const) {
+  test(`平板首次載入時隱藏既有 ${status} 課程但保留歷史清單`, async ({ page }) => {
+    await page.setViewportSize({ width: 820, height: 1180 });
+    await mock(page, true, { lesson: { status } });
+    await page.goto("/calendar/");
+    await expect(page.locator(".fc-dayGridMonth-view")).toBeVisible();
+    await expect(page.locator(".fc-daygrid-event")).toHaveCount(0);
+    await page.getByRole("button", { name: "歷史清單", exact: true }).click();
+    await page.getByLabel("依狀態篩選").selectOption(status);
+    await expect(page.getByRole("button", { name: "測試肌力課", exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "行事曆", exact: true }).click();
+    await expect(page.getByLabel("依狀態篩選")).toHaveValue("");
+    await expect(page.locator(".fc-daygrid-event")).toHaveCount(0);
+  });
+}
+
 test("財務報表未收款卡片可開啟同期間明細", async ({ page }) => {
   await mock(page);
   await page.goto("/reports/");
