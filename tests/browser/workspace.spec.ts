@@ -670,10 +670,14 @@ test("V2 平板首頁僅三項指標與六個導覽，月曆使用五週與場�
   const event = page.locator(".fc-daygrid-event").first();
   await expect(event).toBeVisible();
   await expect(event).toHaveCSS("background-color", "rgb(70, 167, 142)");
-  await expect(event).toHaveCSS("border-top-left-radius", "10px");
-  await expect(event).toHaveCSS("border-bottom-right-radius", "10px");
+  await expect(event).toHaveCSS("border-top-left-radius", "4px");
+  await expect(event).toHaveCSS("border-bottom-right-radius", "4px");
   const title = event.locator(".calendar-event > strong");
   const time = event.locator(".calendar-event > span");
+  await expect(title).toHaveText("測試肌力課");
+  await expect(time).toHaveText("6:00");
+  await expect(event.locator(".calendar-event")).toHaveCSS("flex-direction", "row");
+  await expect(event.locator(".calendar-event")).toHaveCSS("flex-wrap", "nowrap");
   await expect(title).toHaveCSS(
     "color",
     await time.evaluate((element) => getComputedStyle(element).color),
@@ -866,7 +870,7 @@ test("V2 新課程直接預收500，繼承場地規則，一次交易儲存並�
   await page
     .getByRole("combobox", { name: "授課場地", exact: true })
     .selectOption(venue);
-  await expect(page.getByLabel("每堂費用（NT$）*")).toHaveValue("500.00");
+  await expect(page.getByLabel("每堂費用（NT$）*")).toHaveValue("500");
   await expect(page.getByLabel("收款期限", { exact: true })).toHaveValue(
     "2026-01-15",
   );
@@ -924,7 +928,7 @@ test("V2 月結十堂500產生5000帳單，整月收款只有一筆與十筆分�
   expect(invoice.args.p_due_on).toBe("2026-01-05");
   await page.locator(".monthly-panel .reminder-row").click();
   await page.getByRole("button", { name: "登記整月收款" }).click();
-  await expect(page.getByLabel("實際收到金額")).toHaveValue("5000.00");
+  await expect(page.getByLabel("實際收到金額")).toHaveValue("5000");
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "確認登記收款", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -1431,7 +1435,7 @@ test("平板未指定付款人：可從未開始課程選擇付款人並預收�
   await expect(
     page.getByRole("combobox", { name: "付款人 *", exact: true }),
   ).toHaveValue(payer);
-  await expect(page.getByLabel("測試肌力課分配金額")).toHaveValue("800.00");
+  await expect(page.getByLabel("測試肌力課分配金額")).toHaveValue("800");
   await page.getByLabel("實際收到金額").fill("3200");
   await page.getByRole("checkbox").check();
   await page.getByRole("button", { name: "確認登記收款" }).click();
@@ -1484,7 +1488,7 @@ test("手機可新增付款人、先存整筆預收，再從課程分配而不�
   expect(payment.args.p_allocations).toEqual([]);
   expect(calls.filter((c) => c.name === "table:payers")).toHaveLength(1);
   await page.getByLabel("款項來源").selectOption(String(payment.args.p_id));
-  await expect(page.getByLabel("測試肌力課分配金額")).toHaveValue("800.00");
+  await expect(page.getByLabel("測試肌力課分配金額")).toHaveValue("800");
   await noOverflow(page);
   await page.screenshot({ path: ".qa/prepayment-phone.png" });
   await page.getByRole("button", { name: "確認分配", exact: true }).click();
@@ -1509,7 +1513,7 @@ test("既有預收款可分配到未開始課程，回應遺失以已儲存結�
   await page
     .getByLabel("款項來源")
     .selectOption("77777777-7777-4777-8777-777777777777");
-  await expect(page.getByLabel("可分配預收款")).toHaveValue("3200.00");
+  await expect(page.getByLabel("可分配預收款")).toHaveValue("3200");
   await page.getByRole("button", { name: "確認分配", exact: true }).click();
   await expect(page.getByRole("dialog")).toHaveAccessibleName("測試肌力課");
   expect(calls.filter((c) => c.name === "record_payment")).toHaveLength(0);
@@ -1565,6 +1569,19 @@ test("預收款儲存後讀取失敗，只重新確認而不重送付款", async
   expect(calls.filter((c) => c.name === "record_payment")).toHaveLength(1);
 });
 
+test("手機月曆至少顯示同日三堂課的開始時間與課程名稱", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await mock(page, true, { extraLessons: 2 });
+  await page.goto("/calendar/");
+  const events = page.locator(".fc-dayGridMonth-view .fc-daygrid-event:visible");
+  await expect(events).toHaveCount(3);
+  const first = events.first();
+  await expect(first.locator(".calendar-event > span")).toHaveText("6:00");
+  await expect(first.locator(".calendar-event > strong")).toHaveText("測試肌力課");
+  await expect(first.locator(".calendar-event")).toHaveCSS("flex-direction", "row");
+  await expect(first.locator(".calendar-event")).toHaveAttribute("title", /6:00.*測試肌力課/);
+  await noOverflow(page);
+});
 test("行事曆有課、無課、切換月份與視圖時維持固定尺寸", async ({ page }) => {
   await mock(page, true, { extraLessons: 24 });
   for (const size of [

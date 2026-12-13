@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cents, pricing, sum } from "../src/lib/money";
+import { cents, decimal, money, pricing, sum } from "../src/lib/money";
 import { recurrenceDates, overlaps, localDate } from "../src/lib/dates";
 import { csv, report } from "../src/lib/finance";
 import {
@@ -17,6 +17,13 @@ test("金額精確到分，拒絕浮點截斷、負數與科學記號", () => {
   assert.equal(sum([cents("0.1"), cents("0.2")]), 30);
   for (const input of ["1.001", "-1", "1e3", "", "NaN"])
     assert.throws(() => cents(input));
+});
+test("金額以整元顯示，輸入及匯出仍保留真實分數", () => {
+  assert.equal(money(123400), "$1,234");
+  assert.equal(money(123450), "$1,235");
+  assert.equal(decimal(80000), "800");
+  assert.equal(decimal(80025), "800.25");
+  assert.equal(cents(decimal(80025)), 80025);
 });
 test("工作室自行收款與代收不重複扣抽成", () => {
   const p = {

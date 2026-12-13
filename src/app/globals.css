@@ -3158,3 +3158,61 @@ details > summary {
     line-height: 1.1;
   }
 }
+
+
+/* Compact month-only course chips: show the start time and name on one line. */
+.fc-dayGridMonth-view .fc-daygrid-event {
+  border-radius: 4px;
+  padding: 1px 3px;
+  margin: 1px 2px;
+}
+.fc-dayGridMonth-view .calendar-event {
+  flex-direction: row;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 3px;
+  white-space: nowrap;
+  font-size: 11px;
+  line-height: 1.35;
+  min-width: 0;
+}
+.fc-dayGridMonth-view .calendar-event > span {
+  flex: 0 0 auto;
+  overflow: visible;
+  text-overflow: clip;
+  font-variant-numeric: tabular-nums;
+}
+.fc-dayGridMonth-view .calendar-event > strong {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fc-dayGridMonth-view .fc-daygrid-day-number {
+  padding: 4px 6px;
+}
+.fc-dayGridMonth-view .fc-daygrid-more-link {
+  font-size: 11px;
+  line-height: 1.2;
+}
+@media (max-width: 760px) {
+  .calendar-panel { padding-inline: 4px; }
+  .calendar-viewport { --calendar-height: 650px; }
+  .fc-dayGridMonth-view .fc-daygrid-event {
+    margin-inline: 1px;
+    padding: 1px;
+    border-radius: 3px;
+  }
+  .fc-dayGridMonth-view .calendar-event {
+    font-size: 10px;
+    gap: 1px;
+    line-height: 1.3;
+  }
+  .fc-dayGridMonth-view .fc-daygrid-day-number {
+    padding: 3px 4px;
+  }
+}
+@media (max-width: 390px) {
+  .fc-dayGridMonth-view .calendar-event { font-size: 9px; }
+}

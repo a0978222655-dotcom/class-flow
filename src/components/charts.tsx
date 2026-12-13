@@ -55,7 +55,7 @@ export function CashChart({
             tickLine={false}
             axisLine={false}
             tick={{ fill: "#a1adc0", fontSize: 12 }}
-            tickFormatter={(v) => `${Number(v) / 100}`}
+            tickFormatter={(v) => new Intl.NumberFormat("zh-TW", { maximumFractionDigits: 0 }).format(Number(v) / 100)}
           />
           <Tooltip
             formatter={(v) => money(Number(v))}

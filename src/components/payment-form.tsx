@@ -387,7 +387,7 @@ function PaymentEditor({
                       min="0"
                       max={decimal(due)}
                       step="0.01"
-                      placeholder="0.00"
+                      placeholder="0"
                       value={allocations[r.id] ?? ""}
                       onChange={(e) =>
                         setAllocations({

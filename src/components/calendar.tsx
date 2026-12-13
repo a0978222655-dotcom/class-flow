@@ -232,7 +232,8 @@ export function CalendarPage() {
                 slotMinTime="06:00:00"
                 slotMaxTime="23:00:00"
                 nowIndicator
-                dayMaxEventRows={2}
+                dayMaxEventRows={true}
+                views={{ dayGridMonth: { displayEventEnd: false } }}
                 eventDisplay="block"
                 eventOrder="start,end,title"
                 eventOrderStrict
@@ -244,9 +245,7 @@ export function CalendarPage() {
                 }}
                 events={lessons.filter(isOnCalendar).map((l) => ({
                   id: l.id,
-                  title:
-                    data.venues.find((v) => v.id === l.venue_id)?.name ??
-                    l.name,
+                  title: l.name || data.venues.find((v) => v.id === l.venue_id)?.name || "課程",
                   start: toLocalInput(l.starts_at),
                   end: toLocalInput(l.ends_at),
                   backgroundColor:
@@ -257,6 +256,8 @@ export function CalendarPage() {
                     venue:
                       data.venues.find((v) => v.id === l.venue_id)?.name ?? "",
                     status: statusLabels[l.status],
+                    startLabel: timeLabel(l.starts_at),
+                    endLabel: timeLabel(l.ends_at),
                   },
                   textColor: contrastText(
                     l.color ??
@@ -273,13 +274,15 @@ export function CalendarPage() {
                 eventContent={(info) => (
                   <div
                     className="calendar-event"
+                    title={`${info.event.extendedProps.startLabel}–${info.event.extendedProps.endLabel} ${info.event.title}`}
+                    aria-label={`${info.event.extendedProps.startLabel}–${info.event.extendedProps.endLabel} ${info.event.title}`}
                     style={
                       info.view.type.startsWith("list")
                         ? undefined
                         : { color: info.event.textColor || undefined }
                     }
                   >
-                    <span>{info.timeText}</span>
+                    <span>{info.view.type === "dayGridMonth" ? info.event.extendedProps.startLabel.replace(/^0/, "") : info.timeText}</span>
                     <strong>{info.event.title}</strong>
                   </div>
                 )}

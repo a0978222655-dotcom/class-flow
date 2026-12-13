@@ -9,13 +9,15 @@ export function cents(input: string): number {
   return result;
 }
 export function decimal(value: number): string {
-  return (value / 100).toFixed(2);
+  // Keep exact fractional amounts in editable fields and CSV, but omit .00.
+  return (value / 100).toFixed(2).replace(/\.00$/, "");
 }
 export function money(value: number): string {
   return new Intl.NumberFormat("zh-TW", {
     style: "currency",
     currency: "TWD",
-    maximumFractionDigits: value % 100 ? 2 : 0,
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
   }).format(value / 100);
 }
 export function sum(values: number[]): number {
