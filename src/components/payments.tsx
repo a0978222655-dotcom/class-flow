@@ -35,6 +35,7 @@ import { MonthlyCollection, type MonthlyGroup } from "./monthly-collection";
 const methods: Record<string, string> = {
   transfer: "銀行轉帳",
   cash: "現金",
+  line_pay: "LINE Pay",
   other: "其他",
 };
 // Keep native table semantics and the existing keyboard-accessible detail buttons.

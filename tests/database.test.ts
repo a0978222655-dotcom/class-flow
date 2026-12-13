@@ -58,6 +58,7 @@ before(async () => {
       "utf8",
     ),
   );
+  await db.exec(await readFile(new URL("../supabase/migrations/20261213140903_add_line_pay_payment_method.sql", import.meta.url), "utf8"));
   await db.query("insert into auth.users values($1),($2)", [A, B]);
   await actor(A);
   await db.query("insert into public.profiles(id,name) values($1,'測試教練')", [
@@ -70,6 +71,15 @@ before(async () => {
 });
 after(async () => {
   await db.close();
+});
+
+test("PostgreSQL：LINE Pay 收款可登記並保留原收款方式", async () => {
+  await actor(A);
+  const payment = randomUUID();
+  await call("record_payment", [payment, payer, 80000, today(), "line_pay", "LINE Pay 測試", null, []]);
+  const r = await db.query<{ method: string }>("select method from payments where id=$1", [payment]);
+  assert.equal(r.rows[0].method, "line_pay");
+  await assert.rejects(call("record_payment", [randomUUID(), payer, 80000, today(), "invalid_method", "", null, []]));
 });
 
 test("PostgreSQL：未開始課程補付款人後可預收，超額留作預收，完成不再新增實收", async () => {

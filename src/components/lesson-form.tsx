@@ -673,6 +673,7 @@ export function LessonForm({
                     >
                       <option value="transfer">銀行轉帳</option>
                       <option value="cash">現金</option>
+                      <option value="line_pay">LINE Pay</option>
                       <option value="other">其他</option>
                     </select>
                   </Field>
